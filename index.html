@@ -1682,7 +1682,7 @@ function adStaff(){
   <div class="field"><label for="sf_role">ประเภท</label><select id="sf_role">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
   <div class="field"><label for="sf_list">รายชื่อ (บรรทัดละ 1 รายการ)</label><textarea id="sf_list" rows="5" placeholder="ครูผู้ประสานงาน/ครูผู้คุมสอบ:  นางสาวสุดา รักเรียน | โรงเรียนบ้านเขว้า&#10;โรงเรียน:  โรงเรียนบ้านเขว้า&#10;คณะกรรมการ:  นายสมพงษ์ ใจดี | ประธานกรรมการ&#10;ครูผู้สอนฯ:  นางสาวสุดา รักเรียน | โรงเรียนบ้านเขว้า | 1 | ประถมศึกษา 4-6 | เด็กชายสมชาย ใจดี"></textarea>
   <small>ใส่คำนำหน้าชื่อในช่องชื่อเอง ใช้เครื่องหมาย | คั่นสังกัด (ครู) หรือตำแหน่ง (คณะกรรมการ เช่น ประธานกรรมการ กรรมการ เลขานุการ) · ประเภท “ครูผู้สอนนักเรียนที่ได้รับรางวัล” ใช้รูปแบบ ชื่อครู | โรงเรียน | อันดับ | ระดับ | ชื่อนักเรียน (ไม่ต้องใส่ครบทุกช่อง)</small></div>
-  <div class="bar-actions" style="margin-top:0"><button class="btn primary" data-a="staffAdd">เพิ่มรายชื่อ</button><button class="btn" data-a="staffFromReg">ดึงครูผู้ประสานงานจากใบสมัครกลุ่ม</button><button class="btn" data-a="staffTrainers">ดึงครูผู้สอนของนักเรียนอันดับ 1–3</button><button class="btn" data-a="staffSchools">ดึงรายชื่อโรงเรียนที่ส่งนักเรียน</button></div></div>
+  <div class="bar-actions" style="margin-top:0"><button class="btn primary" data-a="staffAdd">เพิ่มรายชื่อ</button><button class="btn" data-a="staffFromReg">ดึงครูผู้ประสานงานจากใบสมัครกลุ่ม</button><button class="btn" data-a="staffTrainers">ดึงครูผู้สอนของนักเรียนอันดับ 1–3</button><button class="btn" data-a="staffSchools">ดึงรายชื่อโรงเรียนที่ส่งนักเรียน</button><button class="btn" data-a="schoolFix">ตรวจ/แก้ชื่อโรงเรียน</button></div></div>
   <div style="height:14px"></div>
   <div class="bar-actions" style="margin-top:0"><select id="sf_f" data-c="sfrole" style="width:auto"><option value="all">ทุกประเภท (${L.length})</option>${Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${f===k?'selected':''}>${v} (${cnt(k)})</option>`).join('')}</select>
   <button class="btn" data-a="staffAssign">ออกเลขเกียรติบัตร</button><button class="btn primary" data-a="staffPdf" data-k="${f}">PDF A4 (${f==='all'?'ทุกประเภท':ROLES[f]})</button></div>
@@ -1827,6 +1827,13 @@ async function saveChanged(before){
   const big=ch.filter(b=>JSON.stringify(b).length>48000);
   if(big.length) toast('คำเตือน: มีใบสมัครขนาดใหญ่ '+big.length+' ใบ ('+big.map(b=>b.id+' '+b.students.length+' คน').join(', ')+') Google Sheet อาจบันทึกไม่ได้','bad');
   for(let i=0;i<ch.length;i+=15){toast('กำลังบันทึก '+i+'/'+ch.length+' ใบสมัคร');await saveMany(ch.slice(i,i+15));}
+}
+/* เทียบชื่อโรงเรียน: ไม่สนช่องว่างและคำนำหน้า โรงเรียน / รร. / ร.ร. */
+const schKey=n=>String(n||'').replace(/[\s\u200b]+/g,'').toLowerCase().replace(/^(โรงเรียน|ร\.ร\.|รร\.)/,'');
+function schoolList(){
+  const m=new Map();
+  liveStu().forEach(x=>{const k=schKey(x.s.school);if(!k) return;const g=m.get(k)||{key:k,count:0,names:{}};g.count++;g.names[x.s.school]=(g.names[x.s.school]||0)+1;m.set(k,g);});
+  return [...m.values()].map(g=>{const all=Object.keys(g.names).sort((a,b)=>(b.startsWith('โรงเรียน')-a.startsWith('โรงเรียน'))||g.names[b]-g.names[a]);return {key:g.key,count:g.count,name:all[0]};});
 }
 function sessSummary(plan){
   if(!sessOn()) return '';
@@ -2272,7 +2279,7 @@ async function drawStaffCert(r){
   const tr=r.role==='trainer'?trainerInfo(r):null;
   const v={event:S.cfg.name,date:cf.date||dOnly(S.cfg.examDate),count:r.count||0,school:r.aff||'',award:tr?tr.award:'',level:tr?tr.level:'',stu:tr?tr.stu:'',rank:tr?tr.rank:''};
   const R={coord:[tx.coordVerb,tx.coordBig],trainer:[tx.trainerVerb,tx.trainerBig],school:[tx.schoolVerb,tx.schoolBig],proctor:[tx.proctorVerb,tx.proctorBig],committee:[tx.commVerb,tx.commBig]}[r.role]||['',''];
-  const aff=r.role==='school'?(r.count?certTx(tx.schoolLine,v):''):(r.role==='committee'?'':(r.aff||''));
+  const aff=r.role==='school'?'':(r.role==='committee'?'':(r.aff||''));
   const big=certTx(r.role==='committee'&&r.aff?r.aff:R[1],v);
   const blocks=[
     {t:'จังหวัดชัยภูมิและโรงเรียนชัยภูมิภักดีชุมพล',size:72,w:700,c:'navy',gap:24},
@@ -2376,13 +2383,15 @@ function roomGroups(only){
     const l=by[room].sort((a,b)=>((parseInt(a.s.seat)||9999)-(parseInt(b.s.seat)||9999))||String(a.s.exam||'').localeCompare(String(b.s.exam||''),'th',{numeric:true}));
     const cats=[...new Set(l.map(x=>catShort(catOf(x.s.g))))].join(' / ');
     const lv=[...new Set(l.map(x=>catOf(x.s.g)==='P'?'P':'M'))].sort().reverse();
-    return {room,l,cats,lv,sess:sessText(catOf(l[0].s.g))};
+    const gr=[...new Set(GRADES.filter(g=>l.some(x=>x.s.g===g)).map(lvName))].join(', ');
+    return {room,l,cats,gr,lv,sess:sessText(catOf(l[0].s.g))};
   });
 }
 /* เลือกจำนวนคอลัมน์ให้ผังพอดีจำนวนที่นั่ง (เช่น 30=6×5, 35=7×5, 36=6×6) */
+const lvName=g=>g.startsWith('ป.')?'ป.4-ป.6':g;   /* ระดับสอบ: ประถมรวมเป็นระดับเดียว */
 function roomSummaryData(){
-  const groups=roomGroups(),grades=GRADES.filter(g=>groups.some(r=>r.l.some(x=>x.s.g===g)));
-  const rows=groups.map(r=>({room:r.room,sess:r.sess,n:grades.map(g=>r.l.filter(x=>x.s.g===g).length),total:r.l.length}));
+  const groups=roomGroups(),grades=[...new Set(GRADES.filter(g=>groups.some(r=>r.l.some(x=>x.s.g===g))).map(lvName))];
+  const rows=groups.map(r=>({room:r.room,sess:r.sess,n:grades.map(g=>r.l.filter(x=>lvName(x.s.g)===g).length),total:r.l.length}));
   const sum=grades.map((g,i)=>rows.reduce((a,r)=>a+r.n[i],0));
   return {grades,rows,sum,total:rows.reduce((a,r)=>a+r.total,0)};
 }
@@ -2417,7 +2426,7 @@ function roomDocHtml(only,opt,limit){
     const seatRange=seats.length?`${seats[0]}–${seats[seats.length-1]}`:`1–${n}`,examRange=exams.length?`${exams[0]} – ${exams[exams.length-1]}`:'-';
     if(opt.what!=='seat') out.push(`<div class="sheet">${head(g,'ใบประหน้าห้องสอบ')}
       <div class="rc-grid">
-        <div><span>ห้องสอบ</span><b>${esc(g.room)}</b></div><div><span>ประเภท / ระดับ</span><b>${esc(g.cats)}</b></div>
+        <div><span>ห้องสอบ</span><b>${esc(g.room)}</b></div><div><span>ระดับชั้น</span><b>${esc(g.gr)}</b></div>
         <div><span>วันสอบ</span><b>${esc(dOnly(S.cfg.examDate))}</b></div><div><span>เวลาสอบ</span><b>${esc(time||'-')}</b></div>
         <div><span>จำนวนผู้เข้าสอบตามรายชื่อ</span><b>${n} คน</b></div><div><span>เลขที่นั่ง · เลขประจำตัวสอบ</span><b>${esc(seatRange)} · ${esc(examRange)}</b></div>
       </div>
@@ -2425,13 +2434,11 @@ function roomDocHtml(only,opt,limit){
       <div class="rc-row"><span>มาสอบ ........... คน</span><span>ขาดสอบ ........... คน</span><span>รวม <b>${n}</b> คน</span></div>
       <div class="rc-row"><span style="flex:3">เลขที่นั่งที่ขาดสอบ ..................................................................................</span></div>
       <div class="rc-row"><span>มาสาย ........... คน</span><span style="flex:2">เลขที่นั่ง ........................................................</span></div>
-      <div class="rc-row"><span>กระดาษคำตอบที่ส่ง ........... ฉบับ</span><span>ข้อสอบที่เหลือ ........... ชุด</span></div>
-      <div class="rc-row"><span>เวลาเริ่มทำข้อสอบ ........... น.</span><span>หมดเวลา ........... น.</span></div>
       <div class="rc-sec">เหตุการณ์ผิดปกติ / หมายเหตุ</div>
       <div class="rc-notes"></div>
       <div class="rc-sec">สิ่งที่ส่งมอบ (ทำเครื่องหมาย ✓)</div>
-      <div class="rc-chk"><div>☐ ใบลงชื่อเข้าห้องสอบ</div><div>☐ กระดาษคำตอบ (เรียงตามเลขที่นั่ง)</div><div>☐ ข้อสอบที่เหลือ</div><div>☐ รายงานเหตุการณ์ผิดปกติ (ถ้ามี)</div></div>
-      <div class="rc-sign"><div>ลงชื่อ ......................................<br>( ...................................... )<br>กรรมการคุมสอบ คนที่ 1</div><div>ลงชื่อ ......................................<br>( ...................................... )<br>กรรมการคุมสอบ คนที่ 2</div><div>ลงชื่อ ......................................<br>( ...................................... )<br>ผู้รับมอบ / หัวหน้าสนามสอบ</div></div>
+      <div class="rc-chk"><div>☐ ใบลงชื่อเข้าห้องสอบ</div><div>☐ กระดาษคำตอบ (เรียงตามเลขที่นั่ง)</div></div>
+      <div class="rc-sign" style="grid-template-columns:1fr 1fr;display:grid"><div>ลงชื่อ ......................................<br>( ...................................... )<br>กรรมการคุมสอบ</div><div>ลงชื่อ ......................................<br>( ...................................... )<br>ครูกลุ่มสาระการเรียนรู้คณิตศาสตร์</div></div>
       ${cf.note?`<div class="sh-note">${esc(cf.note)}</div>`:''}</div>`);
     if(opt.what!=='cover'){
       const cols=seatCols(n,opt.cols),rows=Math.ceil(n/cols),cellH=Math.max(17,Math.min(36,Math.floor(205/rows)-2));
@@ -2439,7 +2446,7 @@ function roomDocHtml(only,opt,limit){
       g.l.forEach((x,i)=>{const c=Math.floor(i/rows),r=(opt.order==='u'&&c%2)?rows-1-i%rows:i%rows;const pos=opt.order==='row'?i:r*cols+c;cells[pos]=x;});
       const grid=cells.map((x,i)=>x?`<div class="sc-seat"><b>${esc(x.s.seat||String(g.l.indexOf(x)+1))}</b><span class="id">${esc(x.s.exam||'')}</span>${opt.names?`<span class="nm">${esc(stuName(x.s))}</span>`:''}</div>`:`<div class="sc-seat empty">—</div>`).join('');
       out.push(`<div class="sheet">${head(g,'ผังที่นั่งสอบ')}
-        <div class="sh-info"><span>ประเภท: <b>${esc(g.cats)}</b></span><span>วันสอบ ${esc(dOnly(S.cfg.examDate))}${time?' · '+esc(time):''}</span><span><b>${n}</b> ที่นั่ง</span></div>
+        <div class="sh-info"><span>ระดับชั้น: <b>${esc(g.gr)}</b></span><span>วันสอบ ${esc(dOnly(S.cfg.examDate))}${time?' · '+esc(time):''}</span><span><b>${n}</b> ที่นั่ง</span></div>
         <div class="sc-front">หน้าห้อง · โต๊ะกรรมการคุมสอบ</div>
         <div class="sc-grid" style="grid-template-columns:repeat(${cols},1fr);grid-auto-rows:${cellH}mm">${grid}</div>
         <div class="sc-back">ท้ายห้อง</div>
@@ -2938,13 +2945,38 @@ const A = {
     await withBusy(t,async()=>{await DB.put(NS+'staff',S.staff);toast(`เพิ่มครู ${add} รายการ`+(empty?` · ${empty} รายการไม่มีชื่อครูในใบสมัคร กด “แก้ไข” เพื่อกรอกเอง`:'')+(upd?` · เติมชื่อ ${upd} รายการ`:''),'ok');render();});
   },
   async staffSchools(t){
-    S.staff=S.staff||[];const m=new Map();
-    allStu().filter(x=>x.b.pay==='verified'&&!(x.s.sc&&x.s.sc.absent)&&x.s.school).forEach(x=>m.set(x.s.school,(m.get(x.s.school)||0)+1));
-    if(!m.size) return toast('ยังไม่มีโรงเรียนที่ชำระเงินแล้ว','bad');
-    let add=0,upd=0;
-    m.forEach((count,name)=>{const ex=S.staff.find(r=>r.role==='school'&&r.name===name);
-      if(ex){if(ex.count!==count){ex.count=count;upd++;}}else{S.staff.push({id:newSid(),role:'school',name,aff:'',count,no:''});add++;}});
-    await withBusy(t,async()=>{await DB.put(NS+'staff',S.staff);toast(`เพิ่มโรงเรียน ${add} แห่ง อัปเดตจำนวน ${upd} แห่ง`,'ok');render();});
+    await withBusy(t,async()=>{
+      await loadAll();S.staff=S.staff||[];
+      const list=schoolList();if(!list.length) return toast('ยังไม่มีรายชื่อโรงเรียน','bad');
+      let add=0,upd=0,del=0;
+      list.forEach(g=>{
+        const same=S.staff.filter(r=>r.role==='school'&&schKey(r.name)===g.key).sort((a,b)=>(b.no?1:0)-(a.no?1:0));
+        if(!same.length){S.staff.push({id:newSid(),role:'school',name:g.name,aff:'',count:g.count,no:''});add++;return;}
+        const ex=same[0];if(ex.count!==g.count){ex.count=g.count;upd++;}
+        if(same.length>1){const drop=new Set(same.slice(1));del+=drop.size;S.staff=S.staff.filter(r=>!drop.has(r));}
+      });
+      await DB.put(NS+'staff',S.staff);toast(`เพิ่ม ${add} แห่ง อัปเดต ${upd} แห่ง ลบรายการซ้ำ ${del} รายการ`,'ok');render();
+    });
+  },
+  schoolFix(){
+    const names=[...new Set(liveStu().map(x=>x.s.school).filter(Boolean))].sort((a,b)=>schKey(a).localeCompare(schKey(b),'th'));
+    if(!names.length) return toast('ยังไม่มีรายชื่อโรงเรียน','bad');
+    const n=m=>liveStu().filter(x=>x.s.school===m).length,c=new Map();names.forEach(m=>c.set(m,n(m)));
+    openModal(`<h3>ตรวจ/แก้ชื่อโรงเรียน (${names.length} ชื่อ)</h3><p class="sub">พิมพ์ชื่อที่ถูกต้องทับ ชื่อที่พิมพ์เหมือนกันจะถูกรวมเป็นโรงเรียนเดียว</p>
+    <div style="max-height:55vh;overflow:auto">${names.map(m=>`<div class="field"><label>${esc(m)} (${c.get(m)} คน)</label><input type="text" class="schfix" data-old="${esc(m)}" value="${esc(m)}"></div>`).join('')}</div>
+    <div class="bar-actions" style="justify-content:flex-end"><button class="btn" data-a="close">ยกเลิก</button><button class="btn primary" data-a="schoolFixSave">บันทึก</button></div>`);
+  },
+  async schoolFixSave(t){
+    const map=new Map();$$('.schfix').forEach(i=>{const v=i.value.trim().replace(/\s+/g,' ');if(v&&v!==i.dataset.old) map.set(i.dataset.old,v);});
+    if(!map.size) return closeModal();
+    await withBusy(t,async()=>{
+      await loadAll();backupData();const before=roomSnap();
+      allStu().forEach(x=>{if(map.has(x.s.school)) x.s.school=map.get(x.s.school);});
+      S.batches.forEach(b=>{if(map.has(b.school)) b.school=map.get(b.school);});
+      await saveChanged(before);
+      (S.staff||[]).forEach(r=>{if(r.role==='school'&&map.has(r.name)) r.name=map.get(r.name);if(map.has(r.aff)) r.aff=map.get(r.aff);});
+      await DB.put(NS+'staff',S.staff||[]);closeModal();toast('แก้ชื่อโรงเรียนแล้ว กด “ดึงรายชื่อโรงเรียน” อีกครั้ง','ok');render();
+    });
   },
   async staffDel(t){
     const r=(S.staff||[]).find(x=>x.id===t.dataset.id);if(!r) return;
