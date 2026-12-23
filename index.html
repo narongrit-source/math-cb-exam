@@ -512,6 +512,7 @@ const DB = (()=>{
     }catch(e){
       throw new Error(e&&e.name==='AbortError'?'เซิร์ฟเวอร์ตอบช้าเกินไป (เกิน 45 วินาที) ลองรีเฟรชหน้า':'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ หรือเซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง ตรวจสอบว่า Deploy เป็น Anyone, URL ลงท้าย /exec และ Deploy เวอร์ชันล่าสุดแล้ว');
     }finally{clearTimeout(to);}
+    if(j.error==='SESSION_EXPIRED'){safe.sset('cmc_token',null);safe.sset('cmc_admin',null);safe.sset('cmc_draft',JSON.stringify(DRAFT));setTimeout(()=>{alert('เซสชันแอดมินหมดอายุ โปรดเข้าสู่ระบบใหม่');location.reload();},0);throw new Error('เซสชันหมดอายุ');}
     if(!j.ok) throw new Error(j.error||'เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ'); return j;
   }
   return {
@@ -558,6 +559,7 @@ const S = {cfg:null,batches:[],notifs:[],admin:null,view:'home',tab:'dash',rtab:
 const T = {self:null,group:null};     // สลิปชั่วคราว
 const PV = {group:[],roster:[],groupInfo:{},files:{},warn:{}};     // ตัวอย่างข้อมูลก่อนนำเข้า
 const DRAFT = {};                      // คะแนนที่กำลังกรอก
+try{Object.assign(DRAFT,JSON.parse(safe.sget('cmc_draft')||'{}'));safe.sset('cmc_draft',null);}catch(e){}
 
 const DEFAULT_CFG = {
 name:'Chaiyaphum Math Contest 2026', fee:100, regOpen:true, sysOpen:true, statusOn:true, openDate:'', sysMsg:'ระบบปิดให้บริการชั่วคราว โปรดกลับมาใหม่ภายหลัง', deadline:'2026-12-15', examDate:'2027-01-17',
@@ -650,7 +652,7 @@ async function loadAll(){
   S.cfg.cert.txt=Object.assign({},CERT_TXT_DEFAULT,(cfg.cert&&cfg.cert.txt)||{});
   S.cfg.sheet=Object.assign({},DEFAULT_CFG.sheet,cfg.sheet||{});
   S.cfg.parts=(S.cfg.parts||[]).map(p=>('q' in p&&'w' in p)?p:{n:p.n,q:Number(p.m)||0,w:1});
-  S.batches=bs.map(sanitizeBatch).filter(Boolean);
+  S.batches=[...bs.map(sanitizeBatch).filter(Boolean).reduce((m,b)=>{const c=m.get(b.id);if(!c||(b.v||0)>=(c.v||0)) m.set(b.id,b);return m;},new Map()).values()];
   {const nn=ns.filter(Boolean).sort((a,b)=>b.ts-a.ts);S.notifs=nn.filter(n=>n.kind==='edit').concat(nn.filter(n=>n.kind!=='edit').slice(0,200)).sort((a,b)=>b.ts-a.ts);}   // คำขอแก้ไขเก็บทั้งหมด ไม่ถูกตัดที่ 200 รายการ
   S.certBg=cb;S.logo=lg;S.sigs=sg;S.staff=Array.isArray(stf)?stf:[];S.warm=false;
   if(DB.mode==='cloud'&&!safe.sget('cmc_token')&&!S.snap){try{safe.set('cmc_pub',JSON.stringify({ts:Date.now(),cfg:S.cfg,batches:S.batches.map(b=>({id:b.id,type:b.type,pay:b.pay,created:b.created,total:b.total,students:b.students.map(s=>({id:s.id,g:s.g}))}))}));}catch(e){}}
@@ -671,7 +673,11 @@ async function saveBatch(b,check){
   b.v=(b.v||0)+1;
   return DB.put(NS+'b:'+b.id,b);
 }
-async function saveMany(list){ for(let i=0;i<list.length;i+=8) await Promise.all(list.slice(i,i+8).map(b=>saveBatch(b))); }
+async function saveMany(list){   /* บันทึกทีละ 3 ใบ และลองซ้ำ 3 ครั้ง ลดปัญหาบันทึกได้แค่บางส่วน */
+  const one=async b=>{for(let a=1;;a++){try{return await saveBatch(b);}catch(e){if(a>=3) throw e;await new Promise(r=>setTimeout(r,1500*a));}}};
+  for(let i=0;i<list.length;i+=3){const res=await Promise.allSettled(list.slice(i,i+3).map(one));const bad=res.find(r=>r.status==='rejected');
+    if(bad) throw new Error('บันทึกได้ไม่ครบ (ถึงใบที่ '+(i+1)+' จาก '+list.length+') โปรดกดทำรายการอีกครั้ง: '+(bad.reason&&bad.reason.message||bad.reason));}
+}
 async function failSave(e,pre){
   toast((pre||'บันทึกไม่สำเร็จ')+': '+(e&&e.message||e),'bad');
   try{await loadAll();closeModal();render();}catch(_){}
@@ -1802,6 +1808,26 @@ function ensureExamIds(){
   allStu().filter(x=>x.b.pay==='verified'&&x.s.room&&!x.s.exam).sort((a,b)=>a.s.first.localeCompare(b.s.first,'th')).forEach(x=>{const c=catOf(x.s.g);mx[c]=(mx[c]||0)+1;x.s.exam=c+'-'+pad3(mx[c]);ch.add(x.b);});
   return [...ch];
 }
+function dupExamList(){
+  const m={};allStu().forEach(x=>{if(x.s.exam)(m[x.s.exam]=m[x.s.exam]||[]).push(x);});
+  return Object.values(m).filter(l=>l.length>1);
+}
+function reissueDupExams(){   /* คนแรก (คนที่มีคะแนนก่อน) ใช้เลขเดิม คนที่เหลือได้เลขต่อท้าย */
+  const ch=new Set();
+  dupExamList().forEach(l=>{l.sort((a,b)=>(b.s.sc?1:0)-(a.s.sc?1:0));l.slice(1).forEach(x=>{x.s.exam='';ch.add(x.b);});});
+  ensureExamIds().forEach(b=>ch.add(b));
+  return [...ch];
+}
+function backupData(){
+  download('สำรองรายชื่อ_CMC2026_'+Date.now()+'.json',new Blob([JSON.stringify(S.batches)],{type:'application/json'}));
+}
+const roomSnap=()=>new Map(S.batches.map(b=>[b.id,JSON.stringify(b.students)]));
+async function saveChanged(before){
+  const ch=S.batches.filter(b=>JSON.stringify(b.students)!==before.get(b.id));
+  const big=ch.filter(b=>JSON.stringify(b).length>48000);
+  if(big.length) toast('คำเตือน: มีใบสมัครขนาดใหญ่ '+big.length+' ใบ ('+big.map(b=>b.id+' '+b.students.length+' คน').join(', ')+') Google Sheet อาจบันทึกไม่ได้','bad');
+  for(let i=0;i<ch.length;i+=15){toast('กำลังบันทึก '+i+'/'+ch.length+' ใบสมัคร');await saveMany(ch.slice(i,i+15));}
+}
 function sessSummary(plan){
   if(!sessOn()) return '';
   const it=S.cfg.sessions.items,cnt=[0,1].map(i=>plan.filter(p=>p.si===i).length),mx=Math.max(...cnt);
@@ -1825,11 +1851,12 @@ function adRooms(){
   <div class="bar-actions"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-c="toggle" data-k="announceOn" ${S.cfg.announceOn?'checked':''}> เปิดประกาศห้องสอบให้ผู้สมัครเห็น</label><span class="spacer"></span><button class="btn" data-a="exportRooms" ${rooms.length?'':'disabled'}>ส่งออกรายชื่อรายห้อง (Excel)</button></div>
   ${rooms.length?`<div class="card" style="margin-bottom:12px"><h3>ใบลงชื่อเข้าห้องสอบ (พิมพ์ได้ทันที)</h3><p style="margin:0 0 8px;color:var(--muted)">กระดาษ A4 แนวตั้ง 1 ห้องต่อ 1 แผ่น (ห้องที่มีเกิน 36 คนจะต่อหน้าถัดไป) มีโลโก้ ข้อมูลห้อง ช่องลายมือชื่อ และช่องกรรมการคุมสอบ ตั้งค่าเพิ่มได้ที่แท็บ “ตั้งค่า”</p>
   <div class="bar-actions" style="margin:0"><select id="sh_room" style="width:auto"><option value="">ทุกห้อง (${rooms.length} ห้อง)</option>${rooms.map(r=>`<option>${esc(r)}</option>`).join('')}</select><button class="btn" data-a="sheetPreview">ดูตัวอย่าง</button><button class="btn primary" data-a="sheetPrint">พิมพ์ / บันทึก PDF</button></div></div>`:''}
+  <div class="card" style="margin-bottom:12px"><h3>ใบสรุปจำนวนผู้เข้าสอบรายห้อง (แยกระดับชั้น)</h3><div class="bar-actions" style="margin:0"><button class="btn primary" data-a="sumPrint" ${rooms.length?'':'disabled'}>พิมพ์ / บันทึก PDF</button><button class="btn" data-a="sumExcel" ${rooms.length?'':'disabled'}>ดาวน์โหลด Excel</button></div></div>
   <div class="card" style="margin-bottom:12px"><h3>ใบประหน้าห้องสอบ + ผังที่นั่ง (พิมพ์ได้ทันที)</h3>${rooms.length?'':'<div class="note" style="margin-bottom:8px">ยังไม่มีการจัดห้องสอบ ให้กด “สร้างผังห้องสอบ” ด้านบนและกดยืนยันบันทึกผังก่อน จึงจะพิมพ์ได้</div>'}<p style="margin:0 0 8px;color:var(--muted)">1 ห้องต่อ 2 แผ่น A4 แนวตั้ง: ใบประหน้า (สรุปมา/ขาด/มาสาย เวลา หมายเหตุ ช่องลงชื่อกรรมการ) และผังที่นั่งที่จำนวนช่องเท่ากับจำนวนผู้เข้าสอบของห้องนั้น เช่น 30, 35, 36 คน</p>
   <div class="bar-actions" style="margin:0 0 8px"><select id="rd_room" style="width:auto"><option value="">ทุกห้อง (${rooms.length} ห้อง)</option>${rooms.map(r=>`<option>${esc(r)}</option>`).join('')}</select>
   <select id="rd_what" style="width:auto"><option value="both">ใบประหน้า + ผังที่นั่ง</option><option value="cover">เฉพาะใบประหน้า</option><option value="seat">เฉพาะผังที่นั่ง</option></select>
   <select id="rd_cols" style="width:auto" aria-label="จำนวนคอลัมน์ของผัง"><option value="0">คอลัมน์: อัตโนมัติ</option>${[4,5,6,7,8].map(c=>`<option value="${c}">${c} คอลัมน์</option>`).join('')}</select>
-  <select id="rd_order" style="width:auto" aria-label="เรียงเลขที่นั่ง"><option value="row">เลขที่นั่งเรียงตามแถวนอน</option><option value="col">เลขที่นั่งเรียงตามแถวตั้ง</option></select>
+  <select id="rd_order" style="width:auto" aria-label="เรียงเลขที่นั่ง"><option value="u">เลขที่นั่งเรียงแบบตัวยู (U)</option><option value="row">เลขที่นั่งเรียงตามแถวนอน</option><option value="col">เลขที่นั่งเรียงตามแถวตั้ง</option></select>
   <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rd_names" checked> แสดงชื่อในผัง</label></div>
   <div class="bar-actions" style="margin:0"><button class="btn" data-a="roomDocPreview" ${rooms.length?'':'disabled'}>ดูตัวอย่าง</button><button class="btn primary" data-a="roomDocPrint" ${rooms.length?'':'disabled'}>พิมพ์ / บันทึก PDF</button></div></div>
   ${roomEditor(rooms,byRoom)}`;
@@ -2353,6 +2380,24 @@ function roomGroups(only){
   });
 }
 /* เลือกจำนวนคอลัมน์ให้ผังพอดีจำนวนที่นั่ง (เช่น 30=6×5, 35=7×5, 36=6×6) */
+function roomSummaryData(){
+  const groups=roomGroups(),grades=GRADES.filter(g=>groups.some(r=>r.l.some(x=>x.s.g===g)));
+  const rows=groups.map(r=>({room:r.room,sess:r.sess,n:grades.map(g=>r.l.filter(x=>x.s.g===g).length),total:r.l.length}));
+  const sum=grades.map((g,i)=>rows.reduce((a,r)=>a+r.n[i],0));
+  return {grades,rows,sum,total:rows.reduce((a,r)=>a+r.total,0)};
+}
+function roomSummaryHtml(){
+  const d=roomSummaryData();if(!d.rows.length) return '';
+  const td='border:1px solid #000;padding:1mm;text-align:center',PER=30,out=[];
+  for(let i=0;i<d.rows.length;i+=PER){
+    const last=i+PER>=d.rows.length;
+    out.push(`<div class="sheet"><h3 style="text-align:center;margin:0 0 4mm">${esc(S.cfg.name)}<br>สรุปจำนวนผู้เข้าสอบรายห้อง (หน้า ${i/PER+1}/${Math.ceil(d.rows.length/PER)})</h3>
+    <table style="width:100%;border-collapse:collapse;font-size:10pt"><thead><tr><th style="${td}">ห้องสอบ</th>${d.grades.map(g=>`<th style="${td}">${g}</th>`).join('')}<th style="${td}">รวม</th></tr></thead><tbody>
+    ${d.rows.slice(i,i+PER).map(r=>`<tr style="height:7.5mm"><td style="${td}">${esc(r.room)}</td>${r.n.map(v=>`<td style="${td}">${v||'-'}</td>`).join('')}<td style="${td}"><b>${r.total}</b></td></tr>`).join('')}
+    ${last?`<tr><td style="${td}"><b>รวมทั้งหมด ${d.rows.length} ห้อง</b></td>${d.sum.map(v=>`<td style="${td}"><b>${v}</b></td>`).join('')}<td style="${td}"><b>${d.total}</b></td></tr>`:''}</tbody></table></div>`);
+  }
+  return out.join('');
+}
 function seatCols(n,forced){
   if(Number(forced)>0) return Math.max(2,Math.min(10,Number(forced)));
   let best=null;
@@ -2360,9 +2405,9 @@ function seatCols(n,forced){
     if(!best||k[0]<best.k[0]||(k[0]===best.k[0]&&(k[1]<best.k[1]||(k[1]===best.k[1]&&k[2]<best.k[2])))) best={c,k};}
   return best.c;
 }
-const roomDocOpt=()=>({what:val('rd_what')||'both',cols:Number(val('rd_cols'))||0,order:val('rd_order')||'row',names:!!($('#rd_names')&&$('#rd_names').checked)});
+const roomDocOpt=()=>({what:val('rd_what')||'both',cols:Number(val('rd_cols'))||0,order:val('rd_order')||'u',names:!!($('#rd_names')&&$('#rd_names').checked)});
 function roomDocHtml(only,opt,limit){
-  opt=Object.assign({what:'both',cols:0,order:'row',names:true},opt||{});
+  opt=Object.assign({what:'both',cols:0,order:'u',names:true},opt||{});
   const cf=S.cfg.sheet,groups=roomGroups(only),out=[];
   const head=(g,title)=>`<div class="sh-head"><div class="sh-logo">${S.logo?`<img src="${S.logo}" alt="โลโก้">`:''}</div>
       <div class="sh-t">${cf.org?`<div class="sh-org">${esc(cf.org)}</div>`:''}<div class="sh-ct">${esc(S.cfg.name)}</div><div class="sh-tt">${title}</div></div>
@@ -2391,14 +2436,14 @@ function roomDocHtml(only,opt,limit){
     if(opt.what!=='cover'){
       const cols=seatCols(n,opt.cols),rows=Math.ceil(n/cols),cellH=Math.max(17,Math.min(36,Math.floor(205/rows)-2));
       const cells=Array.from({length:cols*rows},()=>null);
-      g.l.forEach((x,i)=>{const pos=opt.order==='col'?((i%rows)*cols+Math.floor(i/rows)):i;cells[pos]=x;});
+      g.l.forEach((x,i)=>{const c=Math.floor(i/rows),r=(opt.order==='u'&&c%2)?rows-1-i%rows:i%rows;const pos=opt.order==='row'?i:r*cols+c;cells[pos]=x;});
       const grid=cells.map((x,i)=>x?`<div class="sc-seat"><b>${esc(x.s.seat||String(g.l.indexOf(x)+1))}</b><span class="id">${esc(x.s.exam||'')}</span>${opt.names?`<span class="nm">${esc(stuName(x.s))}</span>`:''}</div>`:`<div class="sc-seat empty">—</div>`).join('');
       out.push(`<div class="sheet">${head(g,'ผังที่นั่งสอบ')}
         <div class="sh-info"><span>ประเภท: <b>${esc(g.cats)}</b></span><span>วันสอบ ${esc(dOnly(S.cfg.examDate))}${time?' · '+esc(time):''}</span><span><b>${n}</b> ที่นั่ง</span></div>
         <div class="sc-front">หน้าห้อง · โต๊ะกรรมการคุมสอบ</div>
         <div class="sc-grid" style="grid-template-columns:repeat(${cols},1fr);grid-auto-rows:${cellH}mm">${grid}</div>
         <div class="sc-back">ท้ายห้อง</div>
-        <div class="sc-foot"><span>รวม ${n} ที่นั่ง · ${cols} คอลัมน์ × ${rows} แถว · เลขที่นั่งเรียง${opt.order==='col'?'ลงตามแถวตั้ง':'ตามแถวนอน จากหน้าห้อง ซ้ายไปขวา'}</span><span>${esc(g.room)}</span></div></div>`);
+        <div class="sc-foot"><span>รวม ${n} ที่นั่ง · ${cols} คอลัมน์ × ${rows} แถว · เลขที่นั่งเรียง${opt.order==='u'?'แบบตัวยู เริ่มหน้าห้องฝั่งซ้าย ลงไปท้ายห้อง แล้ววนกลับขึ้นมา':opt.order==='col'?'ลงตามแถวตั้ง':'ตามแถวนอน จากหน้าห้อง ซ้ายไปขวา'}</span><span>${esc(g.room)}</span></div></div>`);
     }
   });
   return (limit?out.slice(0,limit):out).join('');
@@ -3009,6 +3054,11 @@ const A = {
     const only=val('rd_room'),opt=roomDocOpt();const h=roomDocHtml(only,opt,8);if(!h) return toast('ยังไม่มีการจัดห้องสอบ','bad');
     openModal(`<div class="bar-actions" style="margin-top:0"><h3 style="margin:0">ตัวอย่างใบประหน้าและผังที่นั่ง</h3><span class="spacer"></span><button class="btn sm" data-a="close">ปิด</button></div><p class="sub">แสดงสูงสุด 8 หน้าแรก</p><div class="shprev">${h}</div>`,true);
   },
+  async sumPrint(){const h=roomSummaryHtml();if(!h) return toast('ยังไม่มีการจัดห้องสอบ','bad');await printHtml(h,'portrait');},
+  sumExcel(){if(needXlsx()) return;const d=roomSummaryData();
+    const a=[['ห้องสอบ',...d.grades,'รวม'],...d.rows.map(r=>[r.room,...r.n,r.total]),['รวมทั้งหมด',...d.sum,d.total]];
+    const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet(a);ws['!cols']=a[0].map((x,i)=>({wch:i?8:28}));
+    XLSX.utils.book_append_sheet(wb,ws,'สรุปรายห้อง');XLSX.writeFile(wb,'สรุปจำนวนผู้เข้าสอบรายห้อง_CMC2026.xlsx');},
   async roomDocPrint(t){
     const html=roomDocHtml(val('rd_room'),roomDocOpt());if(!html) return toast('ยังไม่มีการจัดห้องสอบ','bad');
     await withBusy(t,async()=>{toast('เลือก “บันทึกเป็น PDF” หรือเลือกเครื่องพิมพ์ (A4 แนวตั้ง ไม่ต้องใส่ส่วนหัว/ท้ายกระดาษ)','ok');await printHtml(html,'portrait');},'');
@@ -3077,12 +3127,12 @@ const A = {
     if(!S.plan) return;
     if(!(await ask('บันทึกผังนี้? ห้อง ที่นั่ง และเลขประจำตัวสอบเดิมของทุกคนจะถูกแทนที่\n(ระบบจะโหลดข้อมูลล่าสุดก่อนบันทึก เพื่อไม่ทับงานของแอดมินคนอื่น)'))) return;
     await withBusy(t,async()=>{
-      const opt=S.plan.opt;await loadAll();const plan=planRooms(opt);
+      const opt=S.plan.opt;await loadAll();backupData();const before=roomSnap();const plan=planRooms(opt);
       if(!plan.length) throw new Error('ไม่พบผู้สมัครที่ยืนยันการชำระเงิน');
       allStu().forEach(x=>{x.s.room='';x.s.seat='';x.s.exam='';});
       const cnt={};
       plan.forEach(p=>p.list.forEach((x,i)=>{x.s.room=p.room;x.s.seat=String(i+1);cnt[p.cat]=(cnt[p.cat]||0)+1;x.s.exam=p.cat+'-'+pad3(cnt[p.cat]);}));
-      await saveMany(S.batches);S.plan=null;toast('บันทึกผังห้องสอบแล้ว','ok');render();
+      await saveChanged(before);S.plan=null;toast('บันทึกผังห้องสอบแล้ว','ok');render();
     },'กำลังบันทึกผัง…');
   },
   exportRooms:()=>{
@@ -3609,16 +3659,19 @@ function roomEditor(rooms,byRoom){
   if(!rooms.length&&!un.length) return '<div class="note">ยังไม่มีการจัดห้องสอบ</div>';
   const opts=rooms.map(r=>`<option value="${esc(r)}">${esc(r)} (${byRoom[r].length})</option>`).join('');
   const cb=x=>`<input type="checkbox" data-mvsel="${esc(x.s.id)}" aria-label="เลือก ${esc(stuName(x.s))}">`;
-  const bulk=`<div class="card" style="margin:12px 0"><h3>ย้าย / จัดห้องเอง</h3>
+  const nd=dupExamList().length;
+  const reset=`<div class="card" style="margin:12px 0"><h3>รีเซ็ตห้องสอบ</h3><p style="margin-top:0">ล้างห้อง ที่นั่ง และเลขสอบ (รายชื่อและคะแนนไม่ถูกลบ) ระบบจะดาวน์โหลดไฟล์สำรองให้ก่อน · รายชื่อในระบบตอนนี้ <b>${liveStu().length}</b> คน</p><button class="btn danger" data-a="resetRooms">รีเซ็ตห้องสอบทั้งหมด</button></div>`;
+  const bulk=reset+(nd?`<div class="note bad" style="margin:12px 0">⚠ พบเลขประจำตัวสอบซ้ำ ${nd} เลข <button class="btn sm" data-a="fixDupExam">ออกเลขใหม่เฉพาะคนที่ซ้ำ</button></div>`:'')+`<div class="card" style="margin:12px 0"><h3>ย้าย / จัดห้องเอง</h3>
     <p style="margin-top:0;color:var(--muted)">ติ๊กเลือกคนในรายชื่อด้านล่าง แล้วเลือกห้องปลายทาง หรือพิมพ์ชื่อห้องใหม่ คนที่ย้ายจะได้ที่นั่งต่อท้ายห้องนั้น และ<b>เลขประจำตัวสอบเดิมไม่เปลี่ยน</b> หรือแก้ห้อง/ที่นั่งรายคนได้จากช่องในตารางเลย (ถ้าใส่ที่นั่งที่มีคนอยู่แล้ว ระบบถามว่าจะสลับกันไหม) · ความจุที่ใช้เตือน = ${cap} คน/ห้อง (ตั้งได้ที่แท็บ “ตั้งค่า”)</p>
     <div class="bar-actions" style="margin:0;flex-wrap:wrap"><select id="mv_to" style="width:auto"><option value="">— เลือกห้องปลายทาง —</option>${opts}</select><span>หรือ</span><input type="text" id="mv_new" maxlength="40" placeholder="ชื่อห้องใหม่ เช่น ห้องสอบ 9" style="width:auto;min-width:200px"><button class="btn primary" data-a="mvBulk">ย้ายคนที่เลือก</button></div></div>`;
   const unHtml=un.length?`<details class="room" data-room="__un" ${open.has('__un')||!rooms.length?'open':''}><summary>ยังไม่มีห้อง · ${un.length} คน (ชำระเงินแล้ว) <span class="badge bad">รอจัดห้อง</span></summary><div class="tw"><table><thead><tr><th></th><th>ชื่อ-นามสกุล</th><th>ชั้น</th><th>โรงเรียน</th></tr></thead><tbody>${un.map(x=>`<tr><td>${cb(x)}</td><td>${esc(stuName(x.s))}</td><td>${x.s.g}</td><td>${esc(schoolShort(x.s.school))}</td></tr>`).join('')}</tbody></table></div></details>`:'';
+  S.lazy={};
   const roomHtml=rooms.map(r=>{
     const l=byRoom[r].slice().sort((a,b)=>seatNo(a)-seatNo(b)||nameCmp(a,b));
     const over=l.length>cap,dup=seatDups(l);
-    return `<details class="room" data-room="${esc(r)}" ${open.has(r)?'open':''}><summary>${esc(r)} · ${l.length}/${cap} คน · ${esc(catLabel(catOf(l[0].s.g)))}${over?' <span class="badge bad">เกินความจุ</span>':''}${dup?' <span class="badge bad">ที่นั่งซ้ำ</span>':''}</summary>
-    <div class="bar-actions" style="margin:6px 0;flex-wrap:wrap"><button class="btn sm" data-a="rmRenum" data-r="${esc(r)}">ปรับเลขที่นั่งให้ต่อเนื่อง</button><button class="btn sm" data-a="rmSortName" data-r="${esc(r)}">เรียงที่นั่งใหม่ตามชื่อ ก-ฮ</button></div>
-    <div class="tw"><table><thead><tr><th></th><th>ที่นั่ง</th><th>เลขประจำตัวสอบ</th><th>ชื่อ-นามสกุล</th><th>ชั้น</th><th>โรงเรียน</th><th>ย้ายไปห้อง</th></tr></thead><tbody>${l.map(x=>`<tr><td>${cb(x)}</td><td><input type="number" min="1" max="999" value="${esc(x.s.seat)}" data-c="seatEdit" data-sid="${esc(x.s.id)}" style="width:76px" aria-label="ที่นั่งของ ${esc(stuName(x.s))}"></td><td>${esc(x.s.exam||'-')}</td><td>${esc(stuName(x.s))}</td><td>${x.s.g}</td><td>${esc(schoolShort(x.s.school))}</td><td><select data-c="roomEdit" data-sid="${esc(x.s.id)}" style="width:auto" aria-label="ห้องของ ${esc(stuName(x.s))}">${rooms.map(o=>`<option value="${esc(o)}" ${o===r?'selected':''}>${esc(o)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div></details>`;
+    const body=()=>`<div class="bar-actions" style="margin:6px 0;flex-wrap:wrap"><button class="btn sm" data-a="rmRenum" data-r="${esc(r)}">ปรับเลขที่นั่งให้ต่อเนื่อง</button><button class="btn sm" data-a="rmSortName" data-r="${esc(r)}">เรียงที่นั่งใหม่ตามชื่อ ก-ฮ</button></div>
+    <div class="tw"><table><thead><tr><th></th><th>ที่นั่ง</th><th>เลขประจำตัวสอบ</th><th>ชื่อ-นามสกุล</th><th>ชั้น</th><th>โรงเรียน</th><th>ย้ายไปห้อง</th></tr></thead><tbody>${l.map(x=>`<tr><td>${cb(x)}</td><td><input type="number" min="1" max="999" value="${esc(x.s.seat)}" data-c="seatEdit" data-sid="${esc(x.s.id)}" style="width:76px" aria-label="ที่นั่งของ ${esc(stuName(x.s))}"></td><td><input type="text" value="${esc(x.s.exam||'')}" data-c="examEdit" data-sid="${esc(x.s.id)}" style="width:100px" aria-label="เลขสอบของ ${esc(stuName(x.s))}"></td><td>${esc(stuName(x.s))}</td><td>${x.s.g}</td><td>${esc(schoolShort(x.s.school))}</td><td><select data-c="roomEdit" data-sid="${esc(x.s.id)}" style="width:auto" aria-label="ห้องของ ${esc(stuName(x.s))}">${rooms.map(o=>`<option value="${esc(o)}" ${o===r?'selected':''}>${esc(o)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>`;S.lazy[r]=body;
+    return `<details class="room" data-room="${esc(r)}" ${open.has(r)?'open':''}><summary>${esc(r)} · ${l.length}/${cap} คน · ${esc(catLabel(catOf(l[0].s.g)))}${over?' <span class="badge bad">เกินความจุ</span>':''}${dup?' <span class="badge bad">ที่นั่งซ้ำ</span>':''}</summary><div class="rbody">${open.has(r)?body():''}</div></details>`;
   }).join('');
   return bulk+unHtml+roomHtml;
 }
@@ -3649,7 +3702,7 @@ async function roomReseat(room,byName,t){
     toast(byName?'เรียงที่นั่งตามชื่อแล้ว':'ปรับเลขที่นั่งให้ต่อเนื่องแล้ว','ok');render();
   },'กำลังบันทึก…');
 }
-document.addEventListener('toggle',e=>{const d=e.target;if(d&&d.matches&&d.matches('details.room[data-room]')){const s=S.roomOpen||(S.roomOpen=new Set());if(d.open) s.add(d.dataset.room);else s.delete(d.dataset.room);}},true);
+document.addEventListener('toggle',e=>{const d=e.target;if(d&&d.matches&&d.matches('details.room[data-room]')){const s=S.roomOpen||(S.roomOpen=new Set());if(d.open){s.add(d.dataset.room);const el=d.querySelector('.rbody'),f=(S.lazy||{})[d.dataset.room];if(el&&f&&!el.innerHTML) el.innerHTML=f();}else s.delete(d.dataset.room);}},true);
 Object.assign(A,{
   async mvBulk(t){
     const ids=$$('input[data-mvsel]:checked').map(i=>i.dataset.mvsel);
@@ -3660,6 +3713,16 @@ Object.assign(A,{
     await withBusy(t,async()=>{const n=await roomMove(ids,to);toast(`ย้าย ${n} คน ไปห้อง “${to}” แล้ว`,'ok');render();},'กำลังย้าย…');
   },
   rmRenum:t=>roomReseat(t.dataset.r,false,t),
+  async resetRooms(t){
+    if(!(await ask('ล้างห้อง ที่นั่ง และเลขประจำตัวสอบของทุกคน? ประกาศห้องสอบควรปิดก่อน','รีเซ็ต',true))) return;
+    await withBusy(t,async()=>{await loadAll();backupData();const before=roomSnap();
+      allStu().forEach(x=>{x.s.room='';x.s.seat='';x.s.exam='';});
+      await saveChanged(before);S.plan=null;toast('รีเซ็ตห้องสอบแล้ว','ok');render();});
+  },
+  async fixDupExam(t){
+    if(!(await ask('ออกเลขสอบใหม่ให้คนที่ซ้ำ? (ถ้าพิมพ์ใบลงชื่อหรือไฟล์กรอกคะแนนไปแล้ว ต้องพิมพ์/ดาวน์โหลดใหม่)'))) return;
+    await withBusy(t,async()=>{await loadAll();const ch=reissueDupExams();await saveMany(ch);toast('แก้เลขสอบซ้ำแล้ว','ok');render();});
+  },
   async rmSortName(t){if(await ask('เรียงที่นั่งของห้องนี้ใหม่ตามชื่อ ก-ฮ? เลขที่นั่งเดิมจะเปลี่ยน (เลขประจำตัวสอบไม่เปลี่ยน)')) await roomReseat(t.dataset.r,true,t);}
 });
 Object.assign(C,{
@@ -3667,6 +3730,18 @@ Object.assign(C,{
     const id=t.dataset.sid,to=t.value;
     if(!(await confirmCat([id],to))){render();return;}
     await withBusy(null,async()=>{await roomMove([id],to);toast('ย้ายห้องแล้ว','ok');render();});
+  },
+  async examEdit(t){
+    const id=t.dataset.sid,v=t.value.trim().toUpperCase();
+    await withBusy(null,async()=>{
+      await loadAll();
+      const x=allStu().find(y=>y.s.id===id);if(!x) throw new Error('ไม่พบผู้สมัคร ลองรีเฟรชข้อมูล');
+      const c=catOf(x.s.g);
+      if(!new RegExp('^'+c+'-\\d{3,}$').test(v)){toast('รูปแบบเลขสอบต้องเป็น '+c+'-001','bad');render();return;}
+      const d=allStu().find(y=>y.s.id!==id&&y.s.exam===v);
+      if(d){toast('เลข '+v+' เป็นของ '+stuName(d.s)+' แล้ว','bad');render();return;}
+      x.s.exam=v;await saveMany([x.b]);toast('บันทึกเลขสอบแล้ว','ok');render();
+    });
   },
   async seatEdit(t){
     const id=t.dataset.sid,n=Number(t.value.trim());
