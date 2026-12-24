@@ -1842,6 +1842,24 @@ function schoolResults(){
 }
 /* ห้องที่เลขที่นั่งไม่เรียง 1..n (ซ้ำ ข้าม หรือว่าง) */
 const badSeatRooms=()=>roomGroups().filter(g=>g.l.some((x,i)=>String(x.s.seat)!==String(i+1)));
+/* ใบติดหน้าห้อง: 1 แผ่นต่อ 1 ห้องจริง รวมทุกรอบที่ใช้ห้องนั้น */
+const physRoom=r=>{const it=sessOn()?S.cfg.sessions.items:[];const x=it.find(i=>r.endsWith(' ('+i.name+')'));return x?r.slice(0,-(x.name.length+3)):r;};
+function doorHtml(only){
+  const cf=S.cfg.sheet,by=new Map();
+  roomGroups().forEach(g=>{const k=physRoom(g.room);if(!by.has(k)) by.set(k,[]);by.get(k).push(g);});
+  return [...by].filter(([k])=>!only||k===only).map(([room,gs])=>{
+    gs.sort((a,b)=>String(a.sess||'').localeCompare(String(b.sess||''),'th'));
+    const many=gs.length>1,big=many?'20pt':'26pt';
+    const blocks=gs.map(g=>{
+      const lvs=[...new Set(GRADES.filter(x=>g.l.some(y=>y.s.g===x)).map(lvName))];
+      const lines=lvs.map(lv=>{const l=g.l.filter(y=>lvName(y.s.g)===lv),e=l.map(y=>y.s.exam).filter(Boolean).sort((a,b)=>a.localeCompare(b,'th',{numeric:true}));
+        return `<div style="font-size:${many?'30pt':'44pt'};font-weight:700;line-height:1.3">ระดับ ${lv}</div><div style="font-size:${big};line-height:1.4">${e.length?`เลขประจำตัวสอบ ${esc(e[0])} – ${esc(e[e.length-1])} · `:''}${l.length} คน</div>`;}).join('');
+      return `<div style="border:2px solid #000;border-radius:3mm;padding:4mm;margin-top:5mm"><div style="font-size:${big};font-weight:700">เวลา ${esc(g.sess||sheetTime(cf.time,g.lv)||'-')}</div>${lines}</div>`;
+    }).join('');
+    return `<div class="sheet" style="display:block;text-align:center">${cf.org?`<div style="font-size:16pt">${esc(cf.org)}</div>`:''}<div style="font-size:20pt;font-weight:700">${esc(S.cfg.name)}</div>
+      <div style="font-size:20pt">วันสอบ ${esc(dOnly(S.cfg.examDate))}</div><div style="font-size:${many?'52pt':'72pt'};font-weight:700;line-height:1.25;margin-top:4mm">${esc(room)}</div>${blocks}</div>`;
+  }).join('');
+}
 function sessSummary(plan){
   if(!sessOn()) return '';
   const it=S.cfg.sessions.items,cnt=[0,1].map(i=>plan.filter(p=>p.si===i).length),mx=Math.max(...cnt);
@@ -1866,6 +1884,7 @@ function adRooms(){
   ${rooms.length?`<div class="card" style="margin-bottom:12px"><h3>ใบลงชื่อเข้าห้องสอบ (พิมพ์ได้ทันที)</h3><p style="margin:0 0 8px;color:var(--muted)">กระดาษ A4 แนวตั้ง 1 ห้องต่อ 1 แผ่น (ห้องที่มีเกิน 36 คนจะต่อหน้าถัดไป) มีโลโก้ ข้อมูลห้อง ช่องลายมือชื่อ และช่องกรรมการคุมสอบ ตั้งค่าเพิ่มได้ที่แท็บ “ตั้งค่า”</p>
   <div class="bar-actions" style="margin:0"><select id="sh_room" style="width:auto"><option value="">ทุกห้อง (${rooms.length} ห้อง)</option>${rooms.map(r=>`<option>${esc(r)}</option>`).join('')}</select><button class="btn" data-a="sheetPreview">ดูตัวอย่าง</button><button class="btn primary" data-a="sheetPrint">พิมพ์ / บันทึก PDF</button></div></div>`:''}
   <div class="card" style="margin-bottom:12px"><h3>ใบสรุปจำนวนผู้เข้าสอบรายห้อง (แยกระดับชั้น)</h3>${rooms.length?`<div style="overflow-x:auto;margin-bottom:10px">${levelTable(roomSummaryData())}</div>`:''}<div class="bar-actions" style="margin:0"><button class="btn primary" data-a="sumPrint" ${rooms.length?'':'disabled'}>พิมพ์ / บันทึก PDF</button><button class="btn" data-a="sumExcel" ${rooms.length?'':'disabled'}>ดาวน์โหลด Excel</button></div></div>
+  <div class="card" style="margin-bottom:12px"><h3>ใบติดหน้าห้องสอบ (A4 ตัวใหญ่)</h3><div class="bar-actions" style="margin:0"><select id="door_room" style="width:auto" aria-label="เลือกห้อง"><option value="">ทุกห้อง</option>${[...new Set(rooms.map(physRoom))].map(r=>`<option>${esc(r)}</option>`).join('')}</select><button class="btn primary" data-a="doorPrint" ${rooms.length?'':'disabled'}>พิมพ์ / บันทึก PDF</button></div></div>
   <div class="card" style="margin-bottom:12px"><h3>ใบประหน้าห้องสอบ + ผังที่นั่ง (พิมพ์ได้ทันที)</h3>${rooms.length?'':'<div class="note" style="margin-bottom:8px">ยังไม่มีการจัดห้องสอบ ให้กด “สร้างผังห้องสอบ” ด้านบนและกดยืนยันบันทึกผังก่อน จึงจะพิมพ์ได้</div>'}<p style="margin:0 0 8px;color:var(--muted)">1 ห้องต่อ 2 แผ่น A4 แนวตั้ง: ใบประหน้า (สรุปมา/ขาด/มาสาย เวลา หมายเหตุ ช่องลงชื่อกรรมการ) และผังที่นั่งที่จำนวนช่องเท่ากับจำนวนผู้เข้าสอบของห้องนั้น เช่น 30, 35, 36 คน</p>
   <div class="bar-actions" style="margin:0 0 8px"><select id="rd_room" style="width:auto"><option value="">ทุกห้อง (${rooms.length} ห้อง)</option>${rooms.map(r=>`<option>${esc(r)}</option>`).join('')}</select>
   <select id="rd_what" style="width:auto"><option value="both">ใบประหน้า + ผังที่นั่ง</option><option value="cover">เฉพาะใบประหน้า</option><option value="seat">เฉพาะผังที่นั่ง</option></select>
@@ -2355,7 +2374,7 @@ function logoFromFile(file,max=400){
 }
 async function printHtml(html,orient,onClean){
   const pa=$('#printArea');const st=document.createElement('style');const saf=/^((?!chrome|chromium|crios|android).)*safari/i.test(navigator.userAgent);
-  st.textContent=`@page{size:A4 ${orient};margin:0}@media print{#printArea .sheet{height:${saf?'272mm':'296mm'}!important${saf?';width:100%!important':''}}}`;document.head.appendChild(st);
+  st.textContent=`@page{size:A4 ${orient};margin:0}@media print{#printArea .sheet{height:296mm!important${saf?';zoom:.915;margin:0 auto':''}}}`;document.head.appendChild(st);
   pa.innerHTML=html;
   await Promise.all($$('img',pa).map(i=>i.decode?i.decode().catch(()=>{}):0));
   try{await document.fonts.ready;}catch(e){}
@@ -2476,7 +2495,7 @@ function sheetHtml(only,limit){
   const cf=S.cfg.sheet;let pages=sheetPages(only);if(limit) pages=pages.slice(0,limit);
   const col=cf.showSchool?[12,24,0,12,38,38,16]:[12,24,0,12,0,40,20];
   return pages.map(p=>{
-    const rh=Math.min(9,Math.floor(1720/Math.max(p.ch.length,1))/10),fs=rh<5.4?'8.5pt':rh<6.5?'9.5pt':'10.5pt';
+    const rh=Math.min(9,Math.floor(2050/Math.max(p.ch.length,1))/10),fs=rh<6.5?'9.5pt':'10.5pt';
     const rows=p.ch.map(x=>`<tr style="height:${rh}mm"><td class="c">${esc(x.s.seat)}</td><td class="c">${esc(x.s.exam||'')}</td><td>${esc(stuName(x.s))}</td><td class="c">${esc(x.s.g)}</td>${cf.showSchool?`<td class="sm">${esc(schoolShort(x.s.school))}</td>`:''}<td></td><td></td></tr>`).join('');
     const cg=(cf.showSchool?[10,20,0,10,32,34,28]:[10,20,0,10,38,32]).map(w=>`<col${w?` style="width:${w}mm"`:''}>`).join('');
     return `<div class="sheet"><div class="sh-head"><div class="sh-logo">${S.logo?`<img src="${S.logo}" alt="โลโก้">`:''}</div>
@@ -3129,6 +3148,7 @@ const A = {
     const td='border:1px solid #000;padding:1mm;white-space:normal;text-align:center',PER=25,out=[];
     for(let i=0;i<d.rows.length;i+=PER) out.push(`<div class="sheet"><h3 style="text-align:center;margin:0 0 4mm">${esc(S.cfg.name)}<br>ผลคะแนน ${esc(d.name)} (หน้า ${i/PER+1}/${Math.ceil(d.rows.length/PER)})</h3><table style="width:100%;border-collapse:collapse;font-size:9pt"><thead><tr>${d.head.map((h,k)=>`<th style="${td};width:${[17,7,11,29,7,8,21][k]}%">${h}</th>`).join('')}</tr></thead><tbody>${d.rows.slice(i,i+PER).map(r=>`<tr style="height:8.5mm">${r.map((v,k)=>`<td style="${td}${k===3?';text-align:left':''}">${esc(String(v))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
     await printHtml(out.join(''),'portrait');},
+  async doorPrint(){const h=doorHtml(val('door_room'));if(!h) return toast('ยังไม่มีการจัดห้องสอบ','bad');await printHtml(h,'portrait');},
   async sumPrint(){const h=roomSummaryHtml();if(!h) return toast('ยังไม่มีการจัดห้องสอบ','bad');await printHtml(h,'portrait');},
   sumExcel(){if(needXlsx()) return;const d=roomSummaryData();
     const a=[['ห้องสอบ',...d.grades,'รวม'],...d.rows.map(r=>[r.room,...r.n,r.total]),['รวมทั้งหมด',...d.sum,d.total]];
