@@ -1840,6 +1840,8 @@ function schoolResults(){
   const rows=CATS.flatMap(c=>ranking(c.k).filter(x=>schKey(x.s.school)===key).map(x=>[catLabel(c.k),x.rank,x.s.exam||'-',stuName(x.s),x.s.g,x.r.total,certEligible(x)||hasAward(x)?awardColText(x):'-']));
   return {name:g?g.name:'',rows,head:['ประเภทสอบ','อันดับ','เลขสอบ','ชื่อ-นามสกุล','ชั้น','คะแนน','รางวัล']};
 }
+/* ห้องที่เลขที่นั่งไม่เรียง 1..n (ซ้ำ ข้าม หรือว่าง) */
+const badSeatRooms=()=>roomGroups().filter(g=>g.l.some((x,i)=>String(x.s.seat)!==String(i+1)));
 function sessSummary(plan){
   if(!sessOn()) return '';
   const it=S.cfg.sessions.items,cnt=[0,1].map(i=>plan.filter(p=>p.si===i).length),mx=Math.max(...cnt);
@@ -2474,7 +2476,7 @@ function sheetHtml(only,limit){
   const cf=S.cfg.sheet;let pages=sheetPages(only);if(limit) pages=pages.slice(0,limit);
   const col=cf.showSchool?[12,24,0,12,38,38,16]:[12,24,0,12,0,40,20];
   return pages.map(p=>{
-    const rh=Math.min(9,Math.floor(2050/Math.max(p.ch.length,1))/10),fs=rh<6.5?'9.5pt':'10.5pt';
+    const rh=Math.min(9,Math.floor(1720/Math.max(p.ch.length,1))/10),fs=rh<5.4?'8.5pt':rh<6.5?'9.5pt':'10.5pt';
     const rows=p.ch.map(x=>`<tr style="height:${rh}mm"><td class="c">${esc(x.s.seat)}</td><td class="c">${esc(x.s.exam||'')}</td><td>${esc(stuName(x.s))}</td><td class="c">${esc(x.s.g)}</td>${cf.showSchool?`<td class="sm">${esc(schoolShort(x.s.school))}</td>`:''}<td></td><td></td></tr>`).join('');
     const cg=(cf.showSchool?[10,20,0,10,32,34,28]:[10,20,0,10,38,32]).map(w=>`<col${w?` style="width:${w}mm"`:''}>`).join('');
     return `<div class="sheet"><div class="sh-head"><div class="sh-logo">${S.logo?`<img src="${S.logo}" alt="โลโก้">`:''}</div>
@@ -3736,7 +3738,8 @@ function roomEditor(rooms,byRoom){
   const cb=x=>`<input type="checkbox" data-mvsel="${esc(x.s.id)}" aria-label="เลือก ${esc(stuName(x.s))}">`;
   const nd=dupExamList().length;
   const reset=`<div class="card" style="margin:12px 0"><h3>รีเซ็ตห้องสอบ</h3><p style="margin-top:0">ล้างห้อง ที่นั่ง และเลขสอบ (รายชื่อและคะแนนไม่ถูกลบ) ระบบจะดาวน์โหลดไฟล์สำรองให้ก่อน · รายชื่อในระบบตอนนี้ <b>${liveStu().length}</b> คน</p><button class="btn danger" data-a="resetRooms">รีเซ็ตห้องสอบทั้งหมด</button></div>`;
-  const bulk=reset+(nd?`<div class="note bad" style="margin:12px 0">⚠ พบเลขประจำตัวสอบซ้ำ ${nd} เลข <button class="btn sm" data-a="fixDupExam">ออกเลขใหม่เฉพาะคนที่ซ้ำ</button></div>`:'')+`<div class="card" style="margin:12px 0"><h3>ย้าย / จัดห้องเอง</h3>
+  const bs=badSeatRooms();
+  const bulk=reset+(bs.length?`<div class="note bad" style="margin:12px 0">⚠ เลขที่นั่งไม่เรียง ${bs.length} ห้อง: ${bs.map(g=>esc(g.room)).join(', ')} <button class="btn sm" data-a="fixSeats">เรียงเลขที่นั่งใหม่เฉพาะห้องเหล่านี้</button></div>`:'')+(nd?`<div class="note bad" style="margin:12px 0">⚠ พบเลขประจำตัวสอบซ้ำ ${nd} เลข <button class="btn sm" data-a="fixDupExam">ออกเลขใหม่เฉพาะคนที่ซ้ำ</button></div>`:'')+`<div class="card" style="margin:12px 0"><h3>ย้าย / จัดห้องเอง</h3>
     <p style="margin-top:0;color:var(--muted)">ติ๊กเลือกคนในรายชื่อด้านล่าง แล้วเลือกห้องปลายทาง หรือพิมพ์ชื่อห้องใหม่ คนที่ย้ายจะได้ที่นั่งต่อท้ายห้องนั้น และ<b>เลขประจำตัวสอบเดิมไม่เปลี่ยน</b> หรือแก้ห้อง/ที่นั่งรายคนได้จากช่องในตารางเลย (ถ้าใส่ที่นั่งที่มีคนอยู่แล้ว ระบบถามว่าจะสลับกันไหม) · ความจุที่ใช้เตือน = ${cap} คน/ห้อง (ตั้งได้ที่แท็บ “ตั้งค่า”)</p>
     <div class="bar-actions" style="margin:0;flex-wrap:wrap"><select id="mv_to" style="width:auto"><option value="">— เลือกห้องปลายทาง —</option>${opts}</select><span>หรือ</span><input type="text" id="mv_new" maxlength="40" placeholder="ชื่อห้องใหม่ เช่น ห้องสอบ 9" style="width:auto;min-width:200px"><button class="btn primary" data-a="mvBulk">ย้ายคนที่เลือก</button></div></div>`;
   const unHtml=un.length?`<details class="room" data-room="__un" ${open.has('__un')||!rooms.length?'open':''}><summary>ยังไม่มีห้อง · ${un.length} คน (ชำระเงินแล้ว) <span class="badge bad">รอจัดห้อง</span></summary><div class="tw"><table><thead><tr><th></th><th>ชื่อ-นามสกุล</th><th>ชั้น</th><th>โรงเรียน</th></tr></thead><tbody>${un.map(x=>`<tr><td>${cb(x)}</td><td>${esc(stuName(x.s))}</td><td>${x.s.g}</td><td>${esc(schoolShort(x.s.school))}</td></tr>`).join('')}</tbody></table></div></details>`:'';
@@ -3793,6 +3796,12 @@ Object.assign(A,{
     await withBusy(t,async()=>{await loadAll();backupData();const before=roomSnap();
       allStu().forEach(x=>{x.s.room='';x.s.seat='';x.s.exam='';});
       await saveChanged(before);S.plan=null;toast('รีเซ็ตห้องสอบแล้ว','ok');render();});
+  },
+  async fixSeats(t){
+    if(!(await ask('เรียงเลขที่นั่งใหม่ 1, 2, 3… ตามเลขสอบ เฉพาะห้องที่เลขผิด? (เลขสอบไม่เปลี่ยน)'))) return;
+    await withBusy(t,async()=>{await loadAll();backupData();const before=roomSnap();
+      badSeatRooms().forEach(g=>g.l.sort((a,b)=>String(a.s.exam||'').localeCompare(String(b.s.exam||''),'th',{numeric:true})).forEach((x,i)=>{x.s.seat=String(i+1);}));
+      await saveChanged(before);toast('เรียงเลขที่นั่งแล้ว','ok');render();});
   },
   async fixDupExam(t){
     if(!(await ask('ออกเลขสอบใหม่ให้คนที่ซ้ำ? (ถ้าพิมพ์ใบลงชื่อหรือไฟล์กรอกคะแนนไปแล้ว ต้องพิมพ์/ดาวน์โหลดใหม่)'))) return;
