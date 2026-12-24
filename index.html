@@ -1858,7 +1858,7 @@ function adRooms(){
   <div class="bar-actions"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-c="toggle" data-k="announceOn" ${S.cfg.announceOn?'checked':''}> เปิดประกาศห้องสอบให้ผู้สมัครเห็น</label><span class="spacer"></span><button class="btn" data-a="exportRooms" ${rooms.length?'':'disabled'}>ส่งออกรายชื่อรายห้อง (Excel)</button></div>
   ${rooms.length?`<div class="card" style="margin-bottom:12px"><h3>ใบลงชื่อเข้าห้องสอบ (พิมพ์ได้ทันที)</h3><p style="margin:0 0 8px;color:var(--muted)">กระดาษ A4 แนวตั้ง 1 ห้องต่อ 1 แผ่น (ห้องที่มีเกิน 36 คนจะต่อหน้าถัดไป) มีโลโก้ ข้อมูลห้อง ช่องลายมือชื่อ และช่องกรรมการคุมสอบ ตั้งค่าเพิ่มได้ที่แท็บ “ตั้งค่า”</p>
   <div class="bar-actions" style="margin:0"><select id="sh_room" style="width:auto"><option value="">ทุกห้อง (${rooms.length} ห้อง)</option>${rooms.map(r=>`<option>${esc(r)}</option>`).join('')}</select><button class="btn" data-a="sheetPreview">ดูตัวอย่าง</button><button class="btn primary" data-a="sheetPrint">พิมพ์ / บันทึก PDF</button></div></div>`:''}
-  <div class="card" style="margin-bottom:12px"><h3>ใบสรุปจำนวนผู้เข้าสอบรายห้อง (แยกระดับชั้น)</h3><div class="bar-actions" style="margin:0"><button class="btn primary" data-a="sumPrint" ${rooms.length?'':'disabled'}>พิมพ์ / บันทึก PDF</button><button class="btn" data-a="sumExcel" ${rooms.length?'':'disabled'}>ดาวน์โหลด Excel</button></div></div>
+  <div class="card" style="margin-bottom:12px"><h3>ใบสรุปจำนวนผู้เข้าสอบรายห้อง (แยกระดับชั้น)</h3>${rooms.length?`<div style="overflow-x:auto;margin-bottom:10px">${levelTable(roomSummaryData())}</div>`:''}<div class="bar-actions" style="margin:0"><button class="btn primary" data-a="sumPrint" ${rooms.length?'':'disabled'}>พิมพ์ / บันทึก PDF</button><button class="btn" data-a="sumExcel" ${rooms.length?'':'disabled'}>ดาวน์โหลด Excel</button></div></div>
   <div class="card" style="margin-bottom:12px"><h3>ใบประหน้าห้องสอบ + ผังที่นั่ง (พิมพ์ได้ทันที)</h3>${rooms.length?'':'<div class="note" style="margin-bottom:8px">ยังไม่มีการจัดห้องสอบ ให้กด “สร้างผังห้องสอบ” ด้านบนและกดยืนยันบันทึกผังก่อน จึงจะพิมพ์ได้</div>'}<p style="margin:0 0 8px;color:var(--muted)">1 ห้องต่อ 2 แผ่น A4 แนวตั้ง: ใบประหน้า (สรุปมา/ขาด/มาสาย เวลา หมายเหตุ ช่องลงชื่อกรรมการ) และผังที่นั่งที่จำนวนช่องเท่ากับจำนวนผู้เข้าสอบของห้องนั้น เช่น 30, 35, 36 คน</p>
   <div class="bar-actions" style="margin:0 0 8px"><select id="rd_room" style="width:auto"><option value="">ทุกห้อง (${rooms.length} ห้อง)</option>${rooms.map(r=>`<option>${esc(r)}</option>`).join('')}</select>
   <select id="rd_what" style="width:auto"><option value="both">ใบประหน้า + ผังที่นั่ง</option><option value="cover">เฉพาะใบประหน้า</option><option value="seat">เฉพาะผังที่นั่ง</option></select>
@@ -2346,7 +2346,8 @@ function logoFromFile(file,max=400){
   });
 }
 async function printHtml(html,orient,onClean){
-  const pa=$('#printArea');const st=document.createElement('style');st.textContent=`@page{size:A4 ${orient};margin:0}`;document.head.appendChild(st);
+  const pa=$('#printArea');const st=document.createElement('style');const saf=/^((?!chrome|chromium|crios|android).)*safari/i.test(navigator.userAgent);
+  st.textContent=`@page{size:A4 ${orient};margin:0}@media print{#printArea .sheet{height:${saf?'272mm':'296mm'}!important${saf?';width:100%!important':''}}}`;document.head.appendChild(st);
   pa.innerHTML=html;
   await Promise.all($$('img',pa).map(i=>i.decode?i.decode().catch(()=>{}):0));
   try{await document.fonts.ready;}catch(e){}
@@ -2393,11 +2394,19 @@ function roomSummaryData(){
   const groups=roomGroups(),grades=[...new Set(GRADES.filter(g=>groups.some(r=>r.l.some(x=>x.s.g===g))).map(lvName))];
   const rows=groups.map(r=>({room:r.room,sess:r.sess,n:grades.map(g=>r.l.filter(x=>lvName(x.s.g)===g).length),total:r.l.length}));
   const sum=grades.map((g,i)=>rows.reduce((a,r)=>a+r.n[i],0));
-  return {grades,rows,sum,total:rows.reduce((a,r)=>a+r.total,0)};
+  const first=r=>r.n.findIndex(v=>v>0);
+  rows.sort((a,b)=>first(a)-first(b)||a.room.localeCompare(b.room,'th',{numeric:true}));
+  const levels=grades.map((lv,i)=>({lv,total:sum[i],rooms:rows.filter(r=>r.n[i]).map(r=>({room:r.room,c:r.n[i]}))}));
+  return {grades,rows,sum,levels,total:rows.reduce((a,r)=>a+r.total,0)};
+}
+function levelTable(d){
+  const td='border:1px solid;padding:1.5mm;text-align:center;white-space:normal';
+  return `<table style="width:100%;border-collapse:collapse;font-size:10pt"><thead><tr><th style="${td};width:18%">ระดับสอบ</th><th style="${td};width:11%">จำนวนห้อง</th><th style="${td};width:11%">จำนวนคน</th><th style="${td}">ห้องสอบ (จำนวนคนของระดับนั้น)</th></tr></thead><tbody>${d.levels.map(l=>`<tr><td style="${td}"><b>${l.lv}</b></td><td style="${td}"><b>${l.rooms.length}</b></td><td style="${td}">${l.total}</td><td style="${td};text-align:left">${l.rooms.map(r=>`<span style="display:inline-block;margin-right:3mm">${esc(r.room)} (${r.c})</span>`).join('')}</td></tr>`).join('')}</tbody></table>`;
 }
 function roomSummaryHtml(){
   const d=roomSummaryData();if(!d.rows.length) return '';
   const td='border:1px solid #000;padding:1mm;text-align:center',PER=30,out=[];
+  out.push(`<div class="sheet" style="height:auto!important;overflow:visible;display:block"><h3 style="text-align:center;margin:0 0 4mm">${esc(S.cfg.name)}<br>สรุปห้องสอบแยกตามระดับสอบ</h3>${levelTable(d)}<p style="font-size:9pt">รวมห้องสอบทั้งหมด ${d.rows.length} ห้อง · ผู้เข้าสอบ ${d.total} คน (ห้องที่มีหลายระดับจะแสดงในทุกระดับนั้น)</p></div>`);
   for(let i=0;i<d.rows.length;i+=PER){
     const last=i+PER>=d.rows.length;
     out.push(`<div class="sheet"><h3 style="text-align:center;margin:0 0 4mm">${esc(S.cfg.name)}<br>สรุปจำนวนผู้เข้าสอบรายห้อง (หน้า ${i/PER+1}/${Math.ceil(d.rows.length/PER)})</h3>
@@ -3090,6 +3099,8 @@ const A = {
   sumExcel(){if(needXlsx()) return;const d=roomSummaryData();
     const a=[['ห้องสอบ',...d.grades,'รวม'],...d.rows.map(r=>[r.room,...r.n,r.total]),['รวมทั้งหมด',...d.sum,d.total]];
     const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet(a);ws['!cols']=a[0].map((x,i)=>({wch:i?8:28}));
+    const lv=XLSX.utils.aoa_to_sheet([['ระดับสอบ','จำนวนห้อง','จำนวนคนรวม','ห้องสอบ','คนของระดับนี้ในห้อง'],...d.levels.flatMap(l=>l.rooms.map((r,i)=>[l.lv,i?'':l.rooms.length,i?'':l.total,r.room,r.c]))]);
+    lv['!cols']=[12,12,12,28,20].map(wch=>({wch}));XLSX.utils.book_append_sheet(wb,lv,'สรุปตามระดับ');
     XLSX.utils.book_append_sheet(wb,ws,'สรุปรายห้อง');XLSX.writeFile(wb,'สรุปจำนวนผู้เข้าสอบรายห้อง_CMC2026.xlsx');},
   async roomDocPrint(t){
     const html=roomDocHtml(val('rd_room'),roomDocOpt());if(!html) return toast('ยังไม่มีการจัดห้องสอบ','bad');
