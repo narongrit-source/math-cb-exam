@@ -1684,8 +1684,8 @@ function adStaff(){
   <small>ใส่คำนำหน้าชื่อในช่องชื่อเอง ใช้เครื่องหมาย | คั่นสังกัด (ครู) หรือตำแหน่ง (คณะกรรมการ เช่น ประธานกรรมการ กรรมการ เลขานุการ) · ประเภท “ครูผู้สอนนักเรียนที่ได้รับรางวัล” ใช้รูปแบบ ชื่อครู | โรงเรียน | อันดับ | ระดับ | ชื่อนักเรียน (ไม่ต้องใส่ครบทุกช่อง)</small></div>
   <div class="bar-actions" style="margin-top:0"><button class="btn primary" data-a="staffAdd">เพิ่มรายชื่อ</button><button class="btn" data-a="staffFromReg">ดึงครูผู้ประสานงานจากใบสมัครกลุ่ม</button><button class="btn" data-a="staffTrainers">ดึงครูผู้สอนของนักเรียนอันดับ 1–3</button><button class="btn" data-a="staffSchools">ดึงรายชื่อโรงเรียนที่ส่งนักเรียน</button><button class="btn" data-a="schoolFix">ตรวจ/แก้ชื่อโรงเรียน</button></div></div>
   <div style="height:14px"></div>
-  <div class="bar-actions" style="margin-top:0"><select id="sf_f" data-c="sfrole" style="width:auto"><option value="all">ทุกประเภท (${L.length})</option>${Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${f===k?'selected':''}>${v} (${cnt(k)})</option>`).join('')}</select>
-  <button class="btn" data-a="staffAssign">ออกเลขเกียรติบัตร</button>${f!=='all'?`<input type="number" id="sf_start" min="1" placeholder="เลขเริ่ม (ว่าง=ต่อท้าย)" style="width:170px" aria-label="เลขเริ่มต้น"><button class="btn danger" data-a="staffRenum" data-k="${f}">ล้างและออกเลขใหม่: เฉพาะ${ROLES[f]}</button>`:''}<button class="btn primary" data-a="staffPdf" data-k="${f}">PDF A4 (${f==='all'?'ทุกประเภท':ROLES[f]})</button></div>
+  ${certNextNote(true)}<div class="bar-actions" style="margin-top:0"><select id="sf_f" data-c="sfrole" style="width:auto"><option value="all">ทุกประเภท (${L.length})</option>${Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${f===k?'selected':''}>${v} (${cnt(k)})</option>`).join('')}</select>
+  <button class="btn" data-a="staffAssign">ออกเลขเกียรติบัตร</button><button class="btn danger" data-a="certNoClear" data-k="staff">ล้างเลขโรงเรียนและครู (ยังไม่ออกใหม่)</button>${f!=='all'?`<input type="number" id="sf_start" min="1" placeholder="เลขเริ่ม (ว่าง=ต่อท้าย)" style="width:170px" aria-label="เลขเริ่มต้น"><button class="btn danger" data-a="staffRenum" data-k="${f}">ล้างและออกเลขใหม่: เฉพาะ${ROLES[f]}</button>`:''}<button class="btn primary" data-a="staffPdf" data-k="${f}">PDF A4 (${f==='all'?'ทุกประเภท':ROLES[f]})</button></div>
   <div class="tw"><table><thead><tr><th>เลขที่</th><th>ประเภท</th><th>ชื่อ / โรงเรียน</th><th>สังกัด / ตำแหน่ง / จำนวน</th><th></th></tr></thead><tbody>
   ${shown.map(r=>`<tr><td>${esc(r.no||'-')}</td><td>${esc(ROLES[r.role]||r.role)}</td><td>${r.name?esc(r.name):'<b style="color:var(--bad)">— ยังไม่ระบุชื่อครู (กด “แก้ไข”)</b>'}</td><td>${r.role==='trainer'?(()=>{const q=trainerInfo(r);return esc(r.aff||'')+'<br><small style="color:var(--muted)">'+(q.rank?'อันดับ '+q.rank:'ไม่พบอันดับ')+' · '+esc(q.level||'-')+' · นักเรียน '+esc(q.stu||'-')+'</small>'+(q.linked&&(q.rank<1||q.rank>3)?'<br><small style="color:var(--bad)">⚠ นักเรียนไม่ได้อยู่อันดับ 1–3 แล้ว</small>':'');})():esc(r.role==='school'?(r.count?r.count+' คน':''):(r.aff||''))}</td><td style="white-space:nowrap"><button class="btn sm" data-a="staffOne" data-id="${r.id}">รูป</button> <button class="btn sm" data-a="staffEdit" data-id="${r.id}">แก้ไข</button> <button class="btn sm danger" data-a="staffDel" data-id="${r.id}">ลบ</button></td></tr>`).join('')||'<tr><td colspan="5" style="text-align:center;color:var(--muted)">ยังไม่มีรายชื่อ</td></tr>'}</tbody></table></div>`;
 }
@@ -1945,6 +1945,12 @@ function examSignHtml(){
   }).join('');
 }
 const bdGet=()=>{try{return localStorage.getItem('cmc_buildings')||'';}catch(e){return S.bdText||'';}};
+/* บอกเลขถัดไปที่จะออกจริง และเหตุผลถ้าไม่ตรงกับเลขเริ่มต้น */
+function certNextNote(staff){
+  const split=staffStartNo()>0,start=(split&&staff)?staffStartNo():(Number(S.cfg.cert.start)||1),next=nextCertNo(staff);
+  const has=(staff?(S.staff||[]).filter(r=>r.no):allStu().filter(x=>x.s.certNo)).length;
+  return `<div class="note${next!==start?' bad':''}" style="margin:8px 0">เลขเริ่มต้นที่บันทึกไว้: <b>${start}</b> · เลขถัดไปที่จะออก: <b>${next}</b> · ${staff?'โรงเรียนและครู':'นักเรียน'}มีเลขแล้ว ${has} ใบ${next!==start?' (ยังมีเลขเก่าค้างอยู่ ต้องกดปุ่มล้างเลขก่อน'+(split?'':' ทั้งนักเรียนและครู เพราะยังไม่ได้ตั้งเลขเริ่มต้นของครูแยก')+')':''}</div>`;
+}
 function sessSummary(plan){
   if(!sessOn()) return '';
   const it=S.cfg.sessions.items,cnt=[0,1].map(i=>plan.filter(p=>p.si===i).length),mx=Math.max(...cnt);
@@ -2031,7 +2037,7 @@ function adRank(){
   <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-c="toggle" data-k="resultsOn" ${S.cfg.resultsOn?'checked':''}> เปิดประกาศผลให้ผู้สมัครเห็น</label></div>
   <div class="bar-actions" style="margin-top:0"><span class="chip">เกียรติบัตร</span><button class="btn" data-a="certZip" data-k="cur">ZIP (ประเภทนี้)</button><button class="btn" data-a="certZip" data-k="all">ZIP (ทุกประเภท)</button><button class="btn" data-a="certPrint" data-k="cur">พิมพ์ (ประเภทนี้)</button><button class="btn primary" data-a="certPdf" data-k="cur">PDF A4 (ประเภทนี้)</button><button class="btn primary" data-a="certPdf" data-k="all">PDF A4 (ทุกประเภท)</button></div>
   <div class="card" style="margin-bottom:12px"><h3>ผลคะแนนรายโรงเรียน</h3><div class="bar-actions" style="margin:0"><select id="sr_school" style="width:auto;max-width:100%" aria-label="เลือกโรงเรียน">${schoolList().sort((a,b)=>a.key.localeCompare(b.key,'th')).map(g=>`<option value="${esc(g.key)}">${esc(g.name)}</option>`).join('')}</select><button class="btn" data-a="srExcel">Excel</button><button class="btn primary" data-a="srPdf">พิมพ์ / PDF</button></div></div>
-  <div class="bar-actions" style="margin-top:0"><button class="btn" data-a="certNoAssign">ออกเลขเกียรติบัตร (เฉพาะที่ยังไม่มีเลข)</button><button class="btn danger" data-a="certNoReset">ล้างและออกเลขใหม่ทั้งหมด</button><button class="btn primary" data-a="pubExport">⬇ ส่งออกชุดไฟล์เผยแพร่ (Netlify)</button><small style="color:var(--muted)">ผู้ขาดสอบหรือคะแนนไม่ครบ ไม่มีสิทธิ์ได้เกียรติบัตร · เปิดประกาศผลแล้วระบบออกเลขให้อัตโนมัติ</small></div>${tbl(l)}`;
+  ${certNextNote(false)}<div class="bar-actions" style="margin-top:0"><button class="btn" data-a="certNoAssign">ออกเลขเกียรติบัตร (เฉพาะที่ยังไม่มีเลข)</button><button class="btn danger" data-a="certNoClear" data-k="student">ล้างเลขนักเรียน (ยังไม่ออกใหม่)</button><button class="btn danger" data-a="certNoReset">ล้างและออกเลขใหม่ทั้งหมด</button><button class="btn primary" data-a="pubExport">⬇ ส่งออกชุดไฟล์เผยแพร่ (Netlify)</button><small style="color:var(--muted)">ผู้ขาดสอบหรือคะแนนไม่ครบ ไม่มีสิทธิ์ได้เกียรติบัตร · เปิดประกาศผลแล้วระบบออกเลขให้อัตโนมัติ</small></div>${tbl(l)}`;
 }
 
 /* ตั้งค่า */
@@ -2103,7 +2109,7 @@ function adSet(){
   <div class="field"><label>ลายเซ็นผู้ลงนาม (ไฟล์ภาพ ถ้าเป็น PNG พื้นหลังโปร่งใสจะสวยที่สุด)</label><small>ผู้ลงนามที่ไม่ได้กรอกชื่อ ตำแหน่ง และไม่มีลายเซ็น จะไม่ถูกพิมพ์ ระบบจัดตำแหน่งให้เท่ากันอัตโนมัติ</small>
   <div class="bar-actions" style="margin:6px 0 0">${[1,2,3].map(i=>`<span class="chip ${S.sigs&&S.sigs[i-1]?'on':''}">ผู้ลงนาม ${i}: ${S.sigs&&S.sigs[i-1]?'มีลายเซ็น':'ไม่มี'}</span><label class="btn sm" for="sig_f${i}">อัปโหลด</label><input type="file" id="sig_f${i}" hidden accept="image/*" data-c="sig" data-i="${i}"><button class="btn sm" data-a="sigClear" data-i="${i}">ลบ</button>`).join('')}</div></div>
   <div class="row2"><div class="field"><label for="ct_prefix">อักษรนำหน้าเลขเกียรติบัตร</label><input type="text" id="ct_prefix" maxlength="12" value="${esc(c.cert.prefix===undefined?'ช.ย.':c.cert.prefix)}" placeholder="ช.ย."></div><div class="field"><label for="ct_year">ปี พ.ศ. ท้ายเลขเกียรติบัตร</label><input type="text" id="ct_year" value="${esc(c.cert.year||'')}" placeholder="2569"></div>
-  <div class="field"><label for="ct_start">เลขเริ่มต้น</label><input type="number" id="ct_start" min="1" value="${c.cert.start||1}"><small>เลขจะเป็นรูปแบบ ช.ย. 1/2569 (ตามอักษรนำหน้าที่ตั้ง) ระบบออกเลขต่อจากเลขล่าสุดให้เอง และแก้เป็นรายคนได้ที่ปุ่ม “แก้ไข”</small></div></div>
+  <div class="field"><label for="ct_start">เลขเริ่มต้น: นักเรียน</label><input type="number" id="ct_start" min="1" value="${c.cert.start||1}"></div><div class="field"><label for="ct_staffstart">เลขเริ่มต้น: โรงเรียนและครู</label><input type="number" id="ct_staffstart" min="1" value="${c.cert.staffStart||''}" placeholder="เช่น 5001"><small>เลขจะเป็นรูปแบบ ช.ย. 1/2569 (ตามอักษรนำหน้าที่ตั้ง) ระบบออกเลขต่อจากเลขล่าสุดให้เอง และแก้เป็นรายคนได้ที่ปุ่ม “แก้ไข”</small></div></div>
   <div class="row2"><div class="field"><label for="ct_date">วันที่ที่พิมพ์บนเกียรติบัตร</label><input type="text" id="ct_date" value="${esc(c.cert.date)}" placeholder="เว้นว่าง = ใช้วันสอบ"></div>
   <div class="field"><label for="ct_scope">ผู้มีสิทธิ์ได้รับเกียรติบัตร</label><select id="ct_scope"><option value="award" ${c.certScope==='award'?'selected':''}>เฉพาะผู้ได้อันดับ 1–10 หรือคะแนนถึงเกณฑ์ชมเชย</option><option value="all" ${c.certScope==='all'?'selected':''}>ผู้เข้าสอบทุกคนที่มีคะแนน</option></select></div></div>
   <div class="field"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="ct_score" ${c.cert.showScore?'checked':''}> แสดงคะแนนบนเกียรติบัตร</label>
@@ -2135,27 +2141,34 @@ function adSet(){
 /* ---------- เลขเกียรติบัตร ---------- */
 const certPrefix=()=>String((S.cfg.cert&&S.cfg.cert.prefix)||'').trim();
 const certNoFmt=(n,yr)=>(certPrefix()?certPrefix()+' ':'')+n+'/'+yr;
-function nextCertNo(){
+/* เลข 2 ชุด: นักเรียน (เลขเริ่ม start) และ ครู/โรงเรียน/บุคลากร (staffStart)
+   ถ้าไม่ได้ตั้ง staffStart จะใช้เลขชุดเดียวกันเหมือนเดิม */
+const staffStartNo=()=>Number(S.cfg.cert.staffStart)||0;
+const usedCertNos=()=>new Set([...allStu().map(x=>x.s.certNo),...(S.staff||[]).map(r=>r.no)].filter(Boolean));
+function nextCertNo(staff){
   const yr=String(S.cfg.cert.year||'').trim();let mx=0;const re=/^(?:[^\d\s]\S*\s*)?(\d+)\/(\d+)$/;
   const chk=v=>{const m=re.exec(String(v||'').trim());if(m&&m[2]===yr) mx=Math.max(mx,Number(m[1]));};
-  allStu().forEach(x=>chk(x.s.certNo));(S.staff||[]).forEach(r=>chk(r.no));
-  return mx?mx+1:(Number(S.cfg.cert.start)||1);
+  const split=staffStartNo()>0;
+  if(!split||!staff) allStu().forEach(x=>chk(x.s.certNo));
+  if(!split||staff) (S.staff||[]).forEach(r=>chk(r.no));
+  return Math.max(mx+1,(split&&staff)?staffStartNo():(Number(S.cfg.cert.start)||1));
 }
 /* ออกเลขให้ผู้มีสิทธิ์ (ผู้ขาดสอบ/คะแนนไม่ครบ ไม่มีสิทธิ์) เรียงตามประเภทสอบ แล้วตามอันดับ */
 async function assignCertNos(reset){
   const yr=String(S.cfg.cert.year||'').trim(),ch=new Set();
-  if(reset){allStu().forEach(x=>{if(x.s.certNo){x.s.certNo='';ch.add(x.b);}});(S.staff||[]).forEach(r=>{r.no='';});}
+  const split=staffStartNo()>0;
+  if(reset){allStu().forEach(x=>{if(x.s.certNo){x.s.certNo='';ch.add(x.b);}});if(!split) (S.staff||[]).forEach(r=>{r.no='';});}
   const list=[];CATS.forEach(c=>ranking(c.k).filter(certEligible).forEach(x=>list.push(x)));
-  let n=nextCertNo(),cnt=0;
-  list.forEach(x=>{if(x.s.certNo) return;x.s.certNo=certNoFmt(n++,yr);ch.add(x.b);cnt++;});
+  let n=nextCertNo(false),cnt=0;const used=usedCertNos();
+  list.forEach(x=>{if(x.s.certNo) return;while(used.has(certNoFmt(n,yr))) n++;x.s.certNo=certNoFmt(n++,yr);ch.add(x.b);cnt++;});
   if(ch.size) await saveMany([...ch]);
-  if(reset) await DB.put(NS+'staff',S.staff||[]);
+  if(reset&&!split) await DB.put(NS+'staff',S.staff||[]);
   return {cnt,total:list.length};
 }
 async function assignStaffNos(){
   const yr=String(S.cfg.cert.year||'').trim(),order={coord:0,trainer:1,school:2,proctor:3,committee:4};
-  let n=nextCertNo(),c=0;
-  [...(S.staff||[])].filter(r=>!r.no&&String(r.name||'').trim()).sort((a,b)=>(order[a.role]-order[b.role])||String(a.name).localeCompare(String(b.name),'th')).forEach(r=>{r.no=certNoFmt(n++,yr);c++;});
+  let n=nextCertNo(true),c=0;const used=usedCertNos();
+  [...(S.staff||[])].filter(r=>!r.no&&String(r.name||'').trim()).sort((a,b)=>(order[a.role]-order[b.role])||String(a.name).localeCompare(String(b.name),'th')).forEach(r=>{while(used.has(certNoFmt(n,yr))) n++;r.no=certNoFmt(n++,yr);c++;});
   if(c) await DB.put(NS+'staff',S.staff||[]);
   return c;
 }
@@ -2447,7 +2460,7 @@ async function needNos(list){
 }
 const certList=scope=>(scope==='all'?CATS.map(c=>c.k):[S.rk.cat]).flatMap(k=>ranking(k).filter(certEligible));
 function readTxt(){const o=Object.assign({},CERT_TXT_DEFAULT,(S.cfg.cert&&S.cfg.cert.txt)||{});Object.keys(CERT_TXT_DEFAULT).forEach(k=>{const e=document.getElementById('cx_'+k);if(e) o[k]=e.value;});return o;}
-function readCert(){return {txt:readTxt(),signers:[{n:val('ct_n1'),t:val('ct_t1')},{n:val('ct_n2'),t:val('ct_t2')},{n:val('ct_n3'),t:val('ct_t3')}],date:val('ct_date'),showScore:!!($('#ct_score')&&$('#ct_score').checked),signOnBg:!!($('#ct_signbg')&&$('#ct_signbg').checked),year:val('ct_year'),prefix:val('ct_prefix').trim(),start:Math.max(1,Number(val('ct_start'))||1),showNo:!!($('#ct_showno')&&$('#ct_showno').checked)};}
+function readCert(){return {txt:readTxt(),signers:[{n:val('ct_n1'),t:val('ct_t1')},{n:val('ct_n2'),t:val('ct_t2')},{n:val('ct_n3'),t:val('ct_t3')}],date:val('ct_date'),showScore:!!($('#ct_score')&&$('#ct_score').checked),signOnBg:!!($('#ct_signbg')&&$('#ct_signbg').checked),year:val('ct_year'),prefix:val('ct_prefix').trim(),start:Math.max(1,Number(val('ct_start'))||1),staffStart:Math.max(0,parseInt(val('ct_staffstart'))||0),showNo:!!($('#ct_showno')&&$('#ct_showno').checked)};}
 
 const fileB64=f=>new Promise((res,rej)=>{const fr=new FileReader();fr.onerror=()=>rej(new Error('อ่านไฟล์ไม่ได้'));fr.onload=()=>res(String(fr.result).split(',')[1]);fr.readAsDataURL(f);});
 function logoFromFile(file,max=400){
@@ -2948,8 +2961,16 @@ const A = {
   async certNoAssign(t){
     await withBusy(t,async()=>{await loadAll();const r=await assignCertNos(false);toast(r.cnt?`ออกเลขเกียรติบัตรเพิ่ม ${r.cnt} ใบ`:'ทุกคนที่มีสิทธิ์มีเลขครบแล้ว','ok');render();},'กำลังออกเลข…');
   },
+  async certNoClear(t){
+    const staff=t.dataset.k==='staff';
+    if(!(await ask('ล้างเลขเกียรติบัตร'+(staff?'โรงเรียน ครู และบุคลากรทุกประเภท':'นักเรียนทุกคน')+' โดยยังไม่ออกใหม่?\nใบที่พิมพ์หรือดาวน์โหลดไปแล้วเลขจะไม่ตรง','ล้างเลข',true))) return;
+    await withBusy(t,async()=>{await loadAll();let n=0;
+      if(staff){(S.staff||[]).forEach(r=>{if(r.no){r.no='';n++;}});await DB.put(NS+'staff',S.staff||[]);}
+      else{backupData();const before=roomSnap();allStu().forEach(x=>{if(x.s.certNo){x.s.certNo='';n++;}});await saveChanged(before);}
+      toast('ล้างเลขแล้ว '+n+' ใบ','ok');render();},'กำลังล้างเลข…');
+  },
   async certNoReset(t){
-    if(!(await ask('ล้างเลขเกียรติบัตรทั้งหมด (นักเรียนและบุคลากร) แล้วออกใหม่ตามอันดับ?\nเลขที่นักเรียนเคยดาวน์โหลดไปแล้วจะเปลี่ยน','ล้างและออกใหม่',true))) return;
+    if(!(await ask((staffStartNo()?'ล้างเลขเกียรติบัตรของนักเรียน':'ล้างเลขเกียรติบัตรทั้งหมด (นักเรียนและบุคลากร)')+' แล้วออกใหม่ตามอันดับ?\nเลขที่นักเรียนเคยดาวน์โหลดไปแล้วจะเปลี่ยน','ล้างและออกใหม่',true))) return;
     await withBusy(t,async()=>{await loadAll();const r=await assignCertNos(true);toast(`ออกเลขใหม่ ${r.cnt} ใบ`,'ok');render();},'กำลังออกเลข…');
   },
   async certZip(t){
@@ -3138,7 +3159,7 @@ const A = {
       const list=(S.staff||[]).filter(r=>r.role===k&&String(r.name||'').trim()).sort((a,b)=>schKey(a.name).localeCompare(schKey(b.name),'th'));
       if(!list.length) return toast('ไม่มีรายชื่อในประเภทนี้','bad');
       list.forEach(r=>{r.no='';});
-      let n=start||nextCertNo();
+      let n=start||nextCertNo(true);
       const used=new Set([...allStu().map(x=>x.s.certNo),...S.staff.map(r=>r.no)].filter(Boolean));
       const nos=list.map(()=>certNoFmt(n++,yr));
       const dup=nos.find(v=>used.has(v));
