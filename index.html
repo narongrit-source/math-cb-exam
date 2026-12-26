@@ -1927,18 +1927,26 @@ function buildingHtml(text){
   }).join('');
 }
 /* ใบลงชื่อรับ-ส่งข้อสอบ แยกตามรอบ */
+/* เลขห้อง 724 = อาคาร 7 ชั้น 2 · A334 = อาคาร 3A ชั้น 3 */
+function roomPlace(name){
+  const m=String(name).match(/(?:^|[^A-Za-z0-9])([AB])?(\d)(\d)\d{1,2}(?!\d)/i);
+  return m?{key:m[2]+(m[1]||'').toUpperCase()+'-'+m[3],label:'อาคาร '+m[2]+(m[1]||'').toUpperCase()+' · ชั้น '+m[3]}:{key:'~',label:'ห้องอื่น ๆ'};
+}
 function examSignHtml(){
-  const groups=roomGroups(),PER=15;
+  const groups=roomGroups(),PER=13;
   const rowSi=g=>{const k=S.cfg.sessions.items.findIndex(it=>g.room.endsWith(' ('+it.name+')'));return k>=0?k:sessIdx(catOf(g.l[0].s.g));};
   const sets=(sessOn()?S.cfg.sessions.items.map((it,si)=>({title:it.name+(it.time?' เวลา '+it.time:''),rows:groups.filter(g=>rowSi(g)===si)})):[{title:'',rows:groups}]).filter(x=>x.rows.length);
   const th=(t,w,x='')=>`<th style="${TD}${w?';width:'+w+'%':''}" ${x}>${t}</th>`;
-  return sets.map(set=>{
+  /* 1 แผ่น = 1 อาคาร 1 ชั้น (ต่อรอบ) */
+  const floors=sets.flatMap(set=>{const m=new Map();set.rows.forEach(g=>{const pl=roomPlace(physRoom(g.room));if(!m.has(pl.key)) m.set(pl.key,{title:set.title,label:pl.label,key:pl.key,rows:[]});m.get(pl.key).rows.push(g);});
+    return [...m.values()].sort((a,b)=>a.key.localeCompare(b.key,'th',{numeric:true}));});
+  return floors.map(set=>{
     set.rows.sort((a,b)=>physRoom(a.room).localeCompare(physRoom(b.room),'th',{numeric:true}));
     const pages=Math.ceil(set.rows.length/PER),out=[];
     for(let i=0;i<set.rows.length;i+=PER){
-      out.push(`<div class="sheet" style="display:block">${paperHead('ใบลงชื่อรับ–ส่งข้อสอบ')}${set.title||pages>1?`<div style="font-weight:700;margin-bottom:3mm">${esc(set.title)}${pages>1?` (หน้า ${i/PER+1}/${pages})`:''}</div>`:''}
+      out.push(`<div class="sheet" style="display:block">${paperHead('ใบลงชื่อรับ–ส่งข้อสอบ')}<div style="text-align:center;margin-bottom:3mm"><div style="font-size:20pt;font-weight:700">${esc(set.label)}</div><div style="font-weight:700">${esc(set.title)}${pages>1?` (หน้า ${i/PER+1}/${pages})`:''}</div></div>
       <table style="width:100%;border-collapse:collapse;font-size:9.5pt"><thead><tr>${th('ห้องสอบ',15)}${th('ระดับ (จำนวนคน)',17)}${th('รับข้อสอบ (ลายมือชื่อ)',29)}${th('ส่งข้อสอบ (ลายมือชื่อ)',29)}${th('หมายเหตุ',10)}</tr></thead><tbody>
-      ${set.rows.slice(i,i+PER).map(g=>{const lv=[...new Set(GRADES.filter(x=>g.l.some(y=>y.s.g===x)).map(lvName))];return `<tr style="height:12mm"><td style="${TD};font-weight:700">${esc(physRoom(g.room))}</td><td style="${TD}">${lv.map(v=>`${v} (${g.l.filter(y=>lvName(y.s.g)===v).length})`).join('<br>')}</td>${`<td style="${TD}"></td>`.repeat(3)}</tr>`;}).join('')}</tbody></table>
+      ${set.rows.slice(i,i+PER).map(g=>{const lv=[...new Set(GRADES.filter(x=>g.l.some(y=>y.s.g===x)).map(lvName))];return `<tr style="height:14mm"><td style="${TD};font-weight:700">${esc(physRoom(g.room))}</td><td style="${TD}">${lv.map(v=>`${v} (${g.l.filter(y=>lvName(y.s.g)===v).length})`).join('<br>')}</td>${`<td style="${TD}"></td>`.repeat(3)}</tr>`;}).join('')}</tbody></table>
       ${signRow([signBox('','ผู้จ่ายข้อสอบ'),signBox('','ผู้รับคืนข้อสอบ')])}</div>`);
     }
     return out.join('');
@@ -1977,7 +1985,7 @@ function adRooms(){
   <div class="card" style="margin-bottom:12px"><h3>ใบสรุปจำนวนผู้เข้าสอบรายห้อง (แยกระดับชั้น)</h3>${rooms.length?`<div style="overflow-x:auto;margin-bottom:10px">${levelTable(roomSummaryData())}</div>`:''}<div class="bar-actions" style="margin:0"><button class="btn primary" data-a="sumPrint" ${rooms.length?'':'disabled'}>พิมพ์ / บันทึก PDF</button><button class="btn" data-a="sumExcel" ${rooms.length?'':'disabled'}>ดาวน์โหลด Excel</button></div></div>
   <div class="card" style="margin-bottom:12px"><h3>ใบลงชื่อ Walk-in (20 คน/แผ่น)</h3><p style="margin-top:0">พิมพ์บรรทัดละ 1 ห้อง: ห้องสอบ | ระดับ (เว้นว่างทั้งกล่อง = ใบเปล่า)</p><textarea id="wk_list" rows="6" style="width:100%" placeholder="724 | ป.4-ป.6&#10;725 | ม.1, ม.2">${esc(S.wkText||'')}</textarea><div class="bar-actions" style="margin:6px 0 0"><label for="wk_pages">แผ่นต่อห้อง</label><input type="number" id="wk_pages" min="1" max="200" value="1" style="width:90px"><button class="btn primary" data-a="walkinPrint">พิมพ์ / บันทึก PDF</button></div></div>
   <div class="card" style="margin-bottom:12px"><h3>ใบตรวจอาคาร</h3><p style="margin-top:0">บรรทัดละ 1 อาคาร: ชื่ออาคาร | เลขห้อง | ชื่อผู้ตรวจ (อาคารละ 1 คน เว้นว่างได้)</p><div class="bar-actions" style="margin:0 0 6px"><button class="btn" data-a="bdAuto">ดึงอาคารและห้องจากที่จัดไว้</button></div><textarea id="bd_text" rows="5" style="width:100%" placeholder="อาคาร 1 | 1-10 | นายสมชาย ใจดี&#10;อาคาร 2 | 11-20,25 |">${esc(bdGet())}</textarea><div class="bar-actions" style="margin:6px 0 0"><button class="btn primary" data-a="bdPrint" ${rooms.length?'':'disabled'}>พิมพ์ / บันทึก PDF</button></div></div>
-  <div class="card" style="margin-bottom:12px"><h3>ใบลงชื่อรับ–ส่งข้อสอบ (ตามห้องสอบ)</h3><div class="bar-actions" style="margin:0"><button class="btn primary" data-a="examSignPrint" ${rooms.length?'':'disabled'}>พิมพ์ / บันทึก PDF</button></div></div>
+  <div class="card" style="margin-bottom:12px"><h3>ใบลงชื่อรับ–ส่งข้อสอบ (แยกอาคารและชั้น)</h3><div class="bar-actions" style="margin:0"><button class="btn primary" data-a="examSignPrint" ${rooms.length?'':'disabled'}>พิมพ์ / บันทึก PDF</button></div></div>
   <div class="card" style="margin-bottom:12px"><h3>ใบติดหน้าห้องสอบ (A4 ตัวใหญ่)</h3><div class="bar-actions" style="margin:0"><select id="door_room" style="width:auto" aria-label="เลือกห้อง"><option value="">ทุกห้อง</option>${[...new Set(rooms.map(physRoom))].map(r=>`<option>${esc(r)}</option>`).join('')}</select><button class="btn primary" data-a="doorPrint" ${rooms.length?'':'disabled'}>พิมพ์ / บันทึก PDF</button></div></div>
   <div class="card" style="margin-bottom:12px"><h3>ใบประหน้าห้องสอบ + ผังที่นั่ง (พิมพ์ได้ทันที)</h3>${rooms.length?'':'<div class="note" style="margin-bottom:8px">ยังไม่มีการจัดห้องสอบ ให้กด “สร้างผังห้องสอบ” ด้านบนและกดยืนยันบันทึกผังก่อน จึงจะพิมพ์ได้</div>'}<p style="margin:0 0 8px;color:var(--muted)">1 ห้องต่อ 2 แผ่น A4 แนวตั้ง: ใบประหน้า (สรุปมา/ขาด/มาสาย เวลา หมายเหตุ ช่องลงชื่อกรรมการ) และผังที่นั่งที่จำนวนช่องเท่ากับจำนวนผู้เข้าสอบของห้องนั้น เช่น 30, 35, 36 คน</p>
   <div class="bar-actions" style="margin:0 0 8px"><select id="rd_room" style="width:auto"><option value="">ทุกห้อง (${rooms.length} ห้อง)</option>${rooms.map(r=>`<option>${esc(r)}</option>`).join('')}</select>
